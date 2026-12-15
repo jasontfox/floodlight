@@ -118,13 +118,7 @@ actor DelugeClient {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            switch error {
-            case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
-                 DelugeError.certificateApproval, DelugeError.certificateRejected:
-                authenticated = false
-            default:
-                break
-            }
+            invalidateCommandSession(for: error)
             return .unsent("Floodlight could not verify the torrent’s current state.")
         }
         guard status.hash.caseInsensitiveCompare(id) == .orderedSame else {
@@ -134,29 +128,86 @@ actor DelugeClient {
             return .unsent("The torrent’s state changed.")
         }
 
+        return try await submitCommand(
+            command.method, params: [id], result: .null,
+            preparationFailure: "Floodlight could not prepare the transfer request.",
+            unavailable: "This transfer command is unavailable on the Deluge Web server.",
+            checkScope: checkScope
+        )
+    }
+
+    func removeTorrent(
+        _ choice: TorrentRemovalChoice, id: String,
+        checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentTransferOutcome {
+        try await checkScope()
+        try Task.checkCancellation()
+        guard !id.isEmpty else { return .unsent("The torrent ID is missing.") }
+        guard !closed, authenticated, !connecting else {
+            return .unsent("The Deluge Web session expired.")
+        }
+
+        let status: RemovalPreflight
+        do {
+            status = try await rpc("core.get_torrent_status", params: [id, ["hash"]])
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            invalidateCommandSession(for: error)
+            return .unsent("Floodlight could not verify the torrent’s identity.")
+        }
+        guard status.hash == id else {
+            return .unsent("Deluge returned a different torrent.")
+        }
+
+        return try await submitCommand(
+            "core.remove_torrent", params: [id, choice == .deleteData], result: .boolean,
+            preparationFailure: "Floodlight could not prepare the removal request.",
+            unavailable: "Torrent removal is unavailable on the Deluge Web server.",
+            checkScope: checkScope
+        )
+    }
+
+    private func invalidateCommandSession(for error: Error) {
+        switch error {
+        case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
+             DelugeError.certificateApproval, DelugeError.certificateRejected:
+            authenticated = false
+        default:
+            break
+        }
+    }
+
+    private func submitCommand(
+        _ method: String, params: [Any], result: CommandReply.ExpectedResult,
+        preparationFailure: String, unavailable: String,
+        checkScope: @MainActor @Sendable () throws -> Void
+    ) async throws -> TorrentTransferOutcome {
         try await checkScope()
         try Task.checkCancellation()
         guard !closed, authenticated else { return .unsent("The Deluge Web session expired.") }
-        guard let (request, requestID) = try? makeRequest(command.method, params: [id]) else {
-            return .unsent("Floodlight could not prepare the transfer request.")
+        guard let (request, requestID) = try? makeRequest(method, params: params) else {
+            return .unsent(preparationFailure)
         }
 
         let response = try? await session.data(for: request)
         if delegate.certificateFailure != nil { authenticated = false }
         guard let (data, response) = response,
               !closed, !Task.isCancelled, authenticated, isExpectedResponse(response),
-              let reply = TransferReply(data: data), reply.id == requestID
+              let reply = CommandReply(data: data, expectedResult: result), reply.id == requestID
         else { return .unconfirmed }
 
-        switch reply.errorCode {
-        case nil:
+        switch reply.outcome {
+        case .success(true):
             return .acknowledged
-        case 1:
+        case .success(false):
+            return .rejected("Deluge rejected the removal.")
+        case .error(1):
             authenticated = false
             return .rejected("The Deluge Web session expired.")
-        case 2:
-            return .rejected("This transfer command is unavailable on the Deluge Web server.")
-        default:
+        case .error(2):
+            return .rejected(unavailable)
+        case .error:
             return .unconfirmed
         }
     }
@@ -284,22 +335,45 @@ private struct TransferPreflight: Decodable {
     let state: String
 }
 
-private struct TransferReply {
-    let id: Int
-    let errorCode: Int?
+private struct RemovalPreflight: Decodable {
+    let hash: String
+}
 
-    init?(data: Data) {
+private struct CommandReply {
+    enum ExpectedResult {
+        case null
+        case boolean
+    }
+
+    enum Outcome {
+        case success(Bool)
+        case error(Int)
+    }
+
+    let id: Int
+    let outcome: Outcome
+
+    init?(data: Data, expectedResult: ExpectedResult) {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = Self.integer(object["id"]), object["result"] is NSNull
+              let id = Self.integer(object["id"])
         else { return nil }
 
         self.id = id
         switch object["error"] {
         case nil, is NSNull:
-            errorCode = nil
+            switch expectedResult {
+            case .null:
+                guard object["result"] is NSNull else { return nil }
+                outcome = .success(true)
+            case .boolean:
+                guard let result = object["result"] as? NSNumber,
+                      CFGetTypeID(result) == CFBooleanGetTypeID()
+                else { return nil }
+                outcome = .success(result.boolValue)
+            }
         case let error as [String: Any]:
-            guard let code = Self.integer(error["code"]) else { return nil }
-            errorCode = code
+            guard object["result"] is NSNull, let code = Self.integer(error["code"]) else { return nil }
+            outcome = .error(code)
         default:
             return nil
         }

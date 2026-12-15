@@ -181,6 +181,23 @@ final class ConnectionStore {
     func submitTransfer(
         _ command: TorrentTransferCommand, id: String, endpoint: URL, profileRevision: Int
     ) async throws -> TorrentTransferOutcome {
+        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision) { client, checkScope in
+            try await client.submitTransfer(command, id: id, checkScope: checkScope)
+        }
+    }
+
+    func removeTorrent(
+        _ choice: TorrentRemovalChoice, id: String, endpoint: URL, profileRevision: Int
+    ) async throws -> TorrentTransferOutcome {
+        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision) { client, checkScope in
+            try await client.removeTorrent(choice, id: id, checkScope: checkScope)
+        }
+    }
+
+    private func submitTorrentCommand(
+        id: String, endpoint: URL, profileRevision: Int,
+        submit: (DelugeClient, @MainActor @Sendable () throws -> Void) async throws -> TorrentTransferOutcome
+    ) async throws -> TorrentTransferOutcome {
         guard !isWorking, confirmation == nil else { throw StoreError.busy }
         try Task.checkCancellation()
         if needsKeychainRead {
@@ -207,7 +224,7 @@ final class ConnectionStore {
             return .unsent(Self.message(for: error, pinned: saved.fingerprint != nil))
         }
 
-        let outcome = try await client.submitTransfer(command, id: id) {
+        let outcome = try await submit(client) {
             guard self.profileRevision == profileRevision, self.savedEndpoint?.baseURL == endpoint else {
                 throw CancellationError()
             }
