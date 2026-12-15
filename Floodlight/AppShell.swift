@@ -115,7 +115,9 @@ struct AppShell: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 2) {
-                LabeledContent("Version") {
+                HStack {
+                    Text("Version")
+                    Spacer()
                     Text(version ?? "—")
                         .foregroundStyle(palette.secondaryText)
                         .accessibilityIdentifier("about-version")

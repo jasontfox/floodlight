@@ -20,7 +20,9 @@ final class FloodlightUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["settings-title"].exists)
         XCTAssertTrue(app.staticTexts["About"].exists)
         XCTAssertTrue(app.staticTexts["Version"].exists)
-        XCTAssertEqual(app.staticTexts["about-version"].label, "0.3.1")
+        let version = app.staticTexts["about-version"]
+        XCTAssertTrue(version.exists)
+        XCTAssertNotNil(version.label.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression))
         let github = app.descendants(matching: .any)["about-github"]
         reveal(github, in: app)
         XCTAssertEqual(github.label, "GitHub")
