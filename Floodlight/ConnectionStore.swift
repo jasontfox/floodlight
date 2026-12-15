@@ -75,7 +75,7 @@ final class ConnectionStore {
             let fingerprint = endpoint == savedEndpoint ? saved?.fingerprint : nil
             await test(endpoint, fingerprint: fingerprint)
         } catch {
-            result = message(for: error)
+            result = Self.message(for: error)
         }
     }
 
@@ -127,44 +127,62 @@ final class ConnectionStore {
     }
 
     func snapshot() async throws -> TorrentSnapshot {
+        try Task.checkCancellation()
         guard !isWorking, confirmation == nil else { throw StoreError.busy }
         if needsKeychainRead {
-            try loadSavedConnection()
+            try loadSavedConnection(publishStatus: false)
         }
         guard let saved else { throw StoreError.noConnection }
 
+        return try await recordSnapshot {
+            if let client {
+                return try await client.snapshot()
+            }
+
+            let reopened = DelugeClient(
+                endpoint: saved.endpoint,
+                approvedFingerprint: saved.fingerprint
+            )
+            do {
+                let snapshot = try await reopened.connect(password: saved.password)
+                try Task.checkCancellation()
+                client = reopened
+                return snapshot
+            } catch {
+                await reopened.close()
+                throw error
+            }
+        }
+    }
+
+    func recordSnapshot(load: () async throws -> TorrentSnapshot) async throws -> TorrentSnapshot {
+        try Task.checkCancellation()
+        guard !isWorking, confirmation == nil else { throw StoreError.busy }
         isWorking = true
         defer { isWorking = false }
 
         do {
-            let snapshot: TorrentSnapshot
-            if let client {
-                snapshot = try await client.snapshot()
-            } else {
-                let reopened = DelugeClient(
-                    endpoint: saved.endpoint,
-                    approvedFingerprint: saved.fingerprint
-                )
-                do {
-                    snapshot = try await reopened.connect(password: saved.password)
-                    client = reopened
-                } catch {
-                    await reopened.close()
-                    throw error
-                }
-            }
+            let snapshot = try await load()
+            try Task.checkCancellation()
             status = .connected
             result = nil
             return snapshot
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            if let delugeError = error as? DelugeError,
-               delugeError == .sessionExpired || delugeError == .daemonUnavailable {
+            try Task.checkCancellation()
+            switch error {
+            case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
+                 DelugeError.certificateApproval, DelugeError.certificateRejected:
                 let previous = client
                 client = nil
                 await previous?.close()
+            default:
+                break
             }
+            try Task.checkCancellation()
             status = .failed
-            result = message(for: error, pinned: saved.fingerprint != nil)
+            result = Self.message(for: error, pinned: saved?.fingerprint != nil)
             throw error
         }
     }
@@ -188,7 +206,7 @@ final class ConnectionStore {
             if case DelugeError.certificateApproval(let fingerprint) = error {
                 confirmation = .certificate(endpoint, fingerprint: fingerprint)
             } else {
-                result = message(for: error, pinned: fingerprint != nil)
+                result = Self.message(for: error, pinned: fingerprint != nil)
             }
             return
         }
@@ -202,15 +220,19 @@ final class ConnectionStore {
         await previous?.close()
     }
 
-    private func loadSavedConnection() throws {
+    private func loadSavedConnection(publishStatus: Bool = true) throws {
         saved = try SavedConnection.read()
-        status = saved == nil ? .unconfigured : .saved
-        result = nil
         needsKeychainRead = false
+        if publishStatus || saved == nil {
+            status = saved == nil ? .unconfigured : .saved
+            result = nil
+        }
     }
 
-    private func message(for error: Error, pinned: Bool = false) -> String {
+    nonisolated static func message(for error: Error, pinned: Bool = false) -> String {
         switch error {
+        case StoreError.noConnection:
+            "Connect to Deluge Web in Server."
         case StoreError.keychain:
             "Floodlight could not access the connection in the Keychain."
         case DelugeError.invalidEndpoint:
@@ -222,7 +244,7 @@ final class ConnectionStore {
         case DelugeError.invalidPassword:
             "Deluge Web rejected the password."
         case DelugeError.sessionExpired:
-            "The Deluge Web session expired. Use Save & Test to reconnect."
+            "The Deluge Web session expired."
         case DelugeError.daemonSetup:
             "Configure exactly one daemon in the Deluge Web connection manager."
         case DelugeError.daemonUnavailable:
