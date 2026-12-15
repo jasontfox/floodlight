@@ -28,9 +28,11 @@ struct TorrentRemovalControl: View {
             .accessibilityLabel("Refresh removal for \(name)")
         } else {
             button("Remove Torrent", icon: "trash", identifier: "inspector-remove") {
-                guard actions.matchesCurrentScope(scope), !actions.isRunning else { return }
+                guard actions.matchesCurrentScope(scope), !actions.isRunning,
+                      !actions.requiresStorageRefresh(for: id) else { return }
                 confirm(Confirmation(id: id, name: name, scope: scope))
             }
+            .disabled(actions.requiresStorageRefresh(for: id))
         }
     }
 

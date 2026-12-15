@@ -9,6 +9,7 @@ struct TorrentInspectorView: View {
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
+    @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
@@ -107,6 +108,15 @@ struct TorrentInspectorView: View {
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
+        .sheet(item: $moveTarget) { move in
+            TorrentStorageControls.MoveSheet(torrent: move.name, location: move.location) { destination in
+                guard !model.isRemoved, model.hash == move.id, transfers.matchesCurrentScope(move.scope),
+                      let current = model.downloadLocation,
+                      TorrentStoragePath.matches(move.location, current),
+                      TorrentStoragePath.canMove(from: current, to: destination) else { return }
+                transfers.performStorage(.move(destination: destination), id: move.id, expectedScope: move.scope)
+            }
+        }
         .alert(
             "Remove \(removalConfirmation?.name ?? "")?",
             isPresented: isConfirmingRemoval,
@@ -130,14 +140,23 @@ struct TorrentInspectorView: View {
             Text("Delete Data permanently deletes the torrent’s downloaded files on the Deluge server.")
         }
         .onChange(of: model.isRemoved) { _, isRemoved in
-            if isRemoved { removalConfirmation = nil }
+            if isRemoved {
+                removalConfirmation = nil
+                moveTarget = nil
+            }
         }
         .onChange(of: transfers.matchesCurrentScope(scope)) { _, matches in
-            if !matches { removalConfirmation = nil }
+            if !matches {
+                removalConfirmation = nil
+                moveTarget = nil
+            }
         }
         .onChange(of: transfers.observation(for: model.hash), initial: true) { _, observation in
             guard let observation, observation != initialTransferObservation else { return }
             model.applyTransferObservation(observation.torrent)
+        }
+        .onChange(of: transfers.storageObservation(for: model.hash), initial: true) { _, observation in
+            if let observation { model.applyStorageObservation(observation.status) }
         }
         .onChange(of: readsActive, initial: true) { _, isActive in
             if isActive {
@@ -148,6 +167,7 @@ struct TorrentInspectorView: View {
         }
         .onDisappear {
             removalConfirmation = nil
+            moveTarget = nil
             model.suspend()
         }
     }
@@ -379,7 +399,13 @@ struct TorrentInspectorView: View {
                 model: model, presentation: presentation, section: section
             )
         } else {
-            TorrentInspectorMoreView(model: model, presentation: presentation)
+            TorrentInspectorMoreView(
+                model: model,
+                presentation: presentation,
+                storageControls: TorrentStorageControls(model: model, actions: transfers, scope: scope, palette: palette) {
+                    moveTarget = $0
+                }
+            )
         }
     }
 }
