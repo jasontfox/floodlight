@@ -188,7 +188,7 @@ struct TorrentInspectorView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 16)
             }
-            .frame(minHeight: 88)
+            .frame(minHeight: 88, idealHeight: 88, maxHeight: .infinity)
             .id(selectedCategory)
         }
         .padding(.horizontal, 16)
