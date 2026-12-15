@@ -34,7 +34,7 @@ final class TorrentQueueModel {
     private(set) var problem: QueueProblem?
     private(set) var isRefreshing = false
 
-    private var endpoint: DelugeEndpoint?
+    private(set) var endpoint: DelugeEndpoint?
     private var endpointRevision = 0
 
     var visibleTorrents: [TorrentStatus] {
