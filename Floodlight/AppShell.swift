@@ -3,6 +3,7 @@ import SwiftUI
 struct AppShell: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab: Screen = .torrents
+    @State private var selectedTorrent: InspectorSelection?
     @Binding var appearance: Appearance
     let connection: ConnectionStore
 
@@ -10,6 +11,22 @@ struct AppShell: View {
         case torrents
         case server
         case settings
+    }
+
+    private struct InspectorSelection: Hashable {
+        let row: TorrentStatus
+        let endpoint: URL
+        let profileRevision: Int
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.row.id == rhs.row.id && lhs.endpoint == rhs.endpoint && lhs.profileRevision == rhs.profileRevision
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(row.id)
+            hasher.combine(endpoint)
+            hasher.combine(profileRevision)
+        }
     }
 
     private var palette: BrandPalette {
@@ -20,8 +37,24 @@ struct AppShell: View {
         TabView(selection: $tab) {
             Tab("Torrents", systemImage: "list.bullet", value: .torrents) {
                 frame {
-                    TorrentQueueView(connection: connection, isVisible: tab == .torrents) {
-                        tab = .server
+                    NavigationStack {
+                        TorrentQueueView(
+                            connection: connection,
+                            isVisible: tab == .torrents && selectedTorrent == nil,
+                            openServer: { tab = .server },
+                            openTorrent: inspect
+                        )
+                        .toolbarVisibility(.hidden, for: .navigationBar)
+                        .navigationDestination(item: $selectedTorrent) { selection in
+                            TorrentInspectorView(
+                                connection: connection,
+                                torrent: selection.row,
+                                endpoint: selection.endpoint,
+                                isVisible: tab == .torrents,
+                                didClose: { selectedTorrent = nil }
+                            )
+                            .toolbarVisibility(.hidden, for: .navigationBar)
+                        }
                     }
                 }
             }
@@ -40,6 +73,18 @@ struct AppShell: View {
             }
         }
         .tint(palette.accent)
+        .onChange(of: connection.profileRevision) { _, _ in
+            selectedTorrent = nil
+        }
+    }
+
+    private func inspect(_ torrent: TorrentStatus) {
+        guard let endpoint = connection.savedEndpoint else { return }
+        selectedTorrent = InspectorSelection(
+            row: torrent,
+            endpoint: endpoint.baseURL,
+            profileRevision: connection.profileRevision
+        )
     }
 
     private func screen<Content: View>(
