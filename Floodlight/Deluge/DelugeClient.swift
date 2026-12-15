@@ -237,11 +237,12 @@ actor DelugeClient {
         try await checkScope()
         try Task.checkCancellation()
         guard !id.isEmpty else { throw DelugeError.unexpectedResponse }
+        guard !closed, authenticated, !connecting else { throw DelugeError.sessionExpired }
 
         let value: TorrentJSON
         do {
-            value = try await inspectTorrent(id: id, read: .status(keys: TorrentStorageStatus.keys))
-        } catch DelugeError.unexpectedResponse {
+            value = try await readTorrent(id: id, read: .status(keys: TorrentStorageStatus.keys))
+        } catch InspectorRPCFailure.daemonStatusUnknown {
             return try await storageStatusAfterMissingRead(id: id, checkScope: checkScope)
         }
 

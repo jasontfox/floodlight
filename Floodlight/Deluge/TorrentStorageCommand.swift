@@ -83,35 +83,39 @@ enum TorrentStoragePath {
 
     private struct Parsed: Equatable {
         enum Style { case posix, windows }
-        enum Root: Equatable { case posix, drive(String), unc }
+        enum Root: Equatable { case posix, drive(UInt8), unc }
         let root: Root
-        let components: [Substring]
+        let components: [[UInt8]]
 
         var style: Style { root == .posix ? .posix : .windows }
 
         init?(_ path: String) {
             guard !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
-            if path.hasPrefix("\\\\") {
+            let bytes = path.utf8
+            let slash: UInt8 = 0x2F
+            let backslash: UInt8 = 0x5C
+            let windowsSeparator: (UInt8) -> Bool = { $0 == slash || $0 == backslash }
+            let parts: [String.UTF8View.SubSequence]
+            if bytes.starts(with: [backslash, backslash]) {
                 root = .unc
-                components = path.split(whereSeparator: Self.isWindowsSeparator)
-                guard components.count >= 2, components.first != "?" else { return nil }
-            } else if path.hasPrefix("/") {
+                parts = bytes.split(whereSeparator: windowsSeparator)
+                guard parts.count >= 2, parts.first?.elementsEqual("?".utf8) == false else { return nil }
+            } else if bytes.first == slash {
                 root = .posix
-                components = path.split(separator: "/")
+                parts = bytes.split(separator: slash)
             } else {
-                let bytes = path.utf8.prefix(3)
-                guard bytes.count == 3,
-                      let drive = bytes.first, (65...90).contains(drive) || (97...122).contains(drive),
-                      bytes.dropFirst().first == 58,
-                      let separator = bytes.last, separator == 47 || separator == 92 else { return nil }
-                root = .drive(String(path.prefix(1)).uppercased())
-                components = path.dropFirst(2).split(whereSeparator: Self.isWindowsSeparator)
+                let prefix = bytes.prefix(3)
+                guard prefix.count == 3, let drive = prefix.first,
+                      (65...90).contains(drive) || (97...122).contains(drive),
+                      prefix.dropFirst().first == 0x3A,
+                      let separator = prefix.last, windowsSeparator(separator) else { return nil }
+                root = .drive(drive & 0xDF)
+                parts = bytes.dropFirst(2).split(whereSeparator: windowsSeparator)
             }
-            guard !components.contains("."), !components.contains("..") else { return nil }
-        }
-
-        private static func isWindowsSeparator(_ character: Character) -> Bool {
-            character == "/" || character == "\\"
+            guard !parts.contains(where: { $0.elementsEqual(".".utf8) || $0.elementsEqual("..".utf8) }) else {
+                return nil
+            }
+            components = parts.map(Array.init)
         }
     }
 }
