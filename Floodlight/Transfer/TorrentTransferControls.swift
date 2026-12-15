@@ -12,7 +12,7 @@ struct TorrentTransferControls: View {
     private var identifier: String { isQueue ? "queue-transfer" : "inspector-transfer" }
 
     var body: some View {
-        if actions.isRemoving(id: id) && !isQueue {
+        if actions.isUpdatingStorage(id: id) || (actions.isRemoving(id: id) && !isQueue) {
             EmptyView()
         } else if actions.pendingID == id {
             ProgressView()
@@ -88,7 +88,8 @@ struct TorrentTransferControls: View {
         }
         .buttonStyle(.plain)
         .padding(.trailing, isQueue ? 12 : 0)
-        .disabled(actions.isRunning || actions.requiresRemovalRefresh(for: id))
+        .disabled(actions.isRunning || actions.requiresRemovalRefresh(for: id)
+            || (actions.feedback(for: self.id) == nil && actions.requiresStorageRefresh(for: self.id)))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }

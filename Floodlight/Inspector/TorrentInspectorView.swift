@@ -139,6 +139,9 @@ struct TorrentInspectorView: View {
             guard let observation, observation != initialTransferObservation else { return }
             model.applyTransferObservation(observation.torrent)
         }
+        .onChange(of: transfers.storageObservation(for: model.hash), initial: true) { _, observation in
+            if let observation { model.applyStorageObservation(observation.status) }
+        }
         .onChange(of: readsActive, initial: true) { _, isActive in
             if isActive {
                 model.resume()
@@ -379,7 +382,11 @@ struct TorrentInspectorView: View {
                 model: model, presentation: presentation, section: section
             )
         } else {
-            TorrentInspectorMoreView(model: model, presentation: presentation)
+            TorrentInspectorMoreView(
+                model: model,
+                presentation: presentation,
+                storageControls: TorrentStorageControls(model: model, actions: transfers, scope: scope, palette: palette)
+            )
         }
     }
 }
