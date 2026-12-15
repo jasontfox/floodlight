@@ -4,8 +4,30 @@ struct AppShell: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab: Screen = .torrents
     @State private var selectedTorrent: InspectorSelection?
+    @State private var queue: TorrentQueueModel
+    @State private var transfers: TorrentTransferActions
     @Binding var appearance: Appearance
     let connection: ConnectionStore
+
+    init(appearance: Binding<Appearance>, connection: ConnectionStore) {
+        _appearance = appearance
+        self.connection = connection
+
+        let queue = TorrentQueueModel()
+        _queue = State(initialValue: queue)
+        _transfers = State(initialValue: TorrentTransferActions(
+            queue: queue,
+            currentConnection: {
+                connection.savedEndpoint.map {
+                    TorrentTransferActions.Scope(endpoint: $0.baseURL, profileRevision: connection.profileRevision)
+                }
+            },
+            submit: { command, id, endpoint, revision in
+                try await connection.submitTransfer(command, id: id, endpoint: endpoint, profileRevision: revision)
+            },
+            snapshot: { try await connection.snapshot() }
+        ))
+    }
 
     private enum Screen {
         case torrents
@@ -17,6 +39,7 @@ struct AppShell: View {
         let row: TorrentStatus
         let endpoint: URL
         let profileRevision: Int
+        let transferObservation: TorrentTransferActions.TransferObservation?
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.row.id == rhs.row.id && lhs.endpoint == rhs.endpoint && lhs.profileRevision == rhs.profileRevision
@@ -40,6 +63,8 @@ struct AppShell: View {
                     NavigationStack {
                         TorrentQueueView(
                             connection: connection,
+                            model: queue,
+                            transfers: transfers,
                             isVisible: tab == .torrents && selectedTorrent == nil,
                             openServer: { tab = .server },
                             openTorrent: inspect
@@ -50,6 +75,9 @@ struct AppShell: View {
                                 connection: connection,
                                 torrent: selection.row,
                                 endpoint: selection.endpoint,
+                                profileRevision: selection.profileRevision,
+                                transfers: transfers,
+                                initialTransferObservation: selection.transferObservation,
                                 isVisible: tab == .torrents,
                                 didClose: { selectedTorrent = nil }
                             )
@@ -74,6 +102,7 @@ struct AppShell: View {
         }
         .tint(palette.accent)
         .onChange(of: connection.profileRevision) { _, _ in
+            transfers.connectionDidChange()
             selectedTorrent = nil
         }
     }
@@ -83,7 +112,8 @@ struct AppShell: View {
         selectedTorrent = InspectorSelection(
             row: torrent,
             endpoint: endpoint.baseURL,
-            profileRevision: connection.profileRevision
+            profileRevision: connection.profileRevision,
+            transferObservation: transfers.observation(for: torrent.id)
         )
     }
 
