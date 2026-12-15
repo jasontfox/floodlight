@@ -127,7 +127,7 @@ struct TorrentQueueView: View {
 
     private func summary(_ snapshot: TorrentSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(model.torrents.count) total")
+            Text("\(snapshot.torrents.count) total")
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(palette.summaryLabel)
                 .accessibilityIdentifier("queue-count")
@@ -277,7 +277,15 @@ struct TorrentQueueView: View {
                 }
             }
 
-            if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
+            if transfers.pendingID != torrent.id, transfers.requiresRemovalRefresh(for: torrent.id) {
+                Text("Removal needs a refresh in Details")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("queue-removal-feedback-\(torrent.id)")
+            } else if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
                 transferControls(torrent, scope: scope).feedback
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
