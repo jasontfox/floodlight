@@ -25,6 +25,9 @@ struct AppShell: View {
             submit: { command, id, endpoint, revision in
                 try await connection.submitTransfer(command, id: id, endpoint: endpoint, profileRevision: revision)
             },
+            submitRemoval: { choice, id, endpoint, revision in
+                try await connection.removeTorrent(choice, id: id, endpoint: endpoint, profileRevision: revision)
+            },
             snapshot: { try await connection.snapshot() }
         ))
     }
@@ -101,6 +104,14 @@ struct AppShell: View {
             }
         }
         .tint(palette.accent)
+        .onChange(of: transfers.removalObservation) { _, observation in
+            guard let observation, let selection = selectedTorrent,
+                  selection.row.id == observation.id,
+                  selection.endpoint == observation.scope.endpoint,
+                  selection.profileRevision == observation.scope.profileRevision,
+                  transfers.matchesCurrentScope(observation.scope) else { return }
+            selectedTorrent = nil
+        }
         .onChange(of: connection.profileRevision) { _, _ in
             transfers.connectionDidChange()
             selectedTorrent = nil
