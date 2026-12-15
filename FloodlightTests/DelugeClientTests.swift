@@ -133,6 +133,110 @@ final class DelugeClientTests: XCTestCase {
         script.assertFinished()
     }
 
+    func testTransferUsesSelectedIDAndRequiresNullAcknowledgement() async throws {
+        for (command, state, method) in [
+            (TorrentTransferCommand.pause, "Seeding", "core.pause_torrent"),
+            (.resume, "Paused", "core.resume_torrent")
+        ] {
+            let (client, script) = try mock(connected + [
+                emptyQueue,
+                .init("core.get_torrent_status", params: ["selected", ["hash", "state"]],
+                      result: ["hash": "SELECTED", "state": state]),
+                .init(method, params: ["selected"], reply: .fields(["result": NSNull()]))
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.submitTransfer(command, id: "selected")
+            XCTAssertEqual(outcome, .acknowledged)
+            script.assertFinished()
+        }
+    }
+
+    func testTransferDoesNotSendCommandAfterInvalidPreflight() async throws {
+        let invalid: [Any] = [
+            [:], ["hash": "wrong", "state": "Seeding"], ["hash": 123, "state": "Seeding"],
+            ["hash": "selected"], ["hash": "selected", "state": true],
+            ["hash": "selected", "state": "Paused"], ["hash": "selected", "state": "Checking"],
+            ["hash": "selected", "state": "Unknown"], [NSNull()]
+        ]
+        for result in invalid {
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.get_torrent_status", params: ["selected", ["hash", "state"]], result: result)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.submitTransfer(.pause, id: "selected")
+            guard case .unsent = outcome else {
+                XCTFail("Expected unsent for \(result), got \(outcome)")
+                continue
+            }
+            script.assertFinished()
+        }
+
+        let (client, script) = try mock(connected + [emptyQueue])
+        _ = try await client.connect(password: "test-password")
+        let outcome = try await client.submitTransfer(.pause, id: "")
+        guard case .unsent = outcome else { return XCTFail("Expected unsent for empty ID") }
+        script.assertFinished()
+    }
+
+    func testTransferRejectionsAndAuthenticationRecoveryNeverReplayCommand() async throws {
+        for code in [1, 2] {
+            let preflight = RPCStep("core.get_torrent_status", params: ["selected", ["hash", "state"]],
+                                    result: ["hash": "selected", "state": "Queued"])
+            let retrySteps = code == 1 ? connected + [emptyQueue] : [emptyQueue]
+            let (client, script) = try mock(connected + [
+                emptyQueue, preflight, .init("core.pause_torrent", params: ["selected"], errorCode: code)
+            ] + retrySteps)
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.submitTransfer(.pause, id: "selected")
+            guard case .rejected = outcome else {
+                XCTFail("Expected rejection for code \(code), got \(outcome)")
+                continue
+            }
+            if code == 1 {
+                await expect(.sessionExpired) { try await client.snapshot() }
+                _ = try await client.connect(password: "test-password")
+            } else {
+                _ = try await client.snapshot()
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testTransferDoesNotRetryUnconfirmedResponses() async throws {
+        let null = NSNull()
+        let replies: [RPCStep.Reply] = [
+            .fields(["result": null, "error": ["code": 3]]),
+            .fields(["result": null, "error": ["code": 4]]),
+            .fields(["result": null, "error": ["code": 42]]),
+            .fields(["result": null, "error": ["code": "2"]]),
+            .fields(["result": null, "error": ["code": true]]),
+            .fields(["result": null, "error": "unexpected"]),
+            .fields(["result": true, "error": ["code": 2]]),
+            .fields(["id": -1, "result": null]),
+            .fields(["error": null]),
+            .fields(["result": true]),
+            .malformed,
+            .httpFailure,
+            .lostReply
+        ]
+        for reply in replies {
+            let (client, script) = try mock(connected + [
+                emptyQueue,
+                .init("core.get_torrent_status", params: ["selected", ["hash", "state"]],
+                      result: ["hash": "selected", "state": "Downloading"]),
+                .init("core.pause_torrent", params: ["selected"], reply: reply)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.submitTransfer(.pause, id: "selected")
+            XCTAssertEqual(outcome, .unconfirmed, "Reply: \(reply)")
+            script.assertFinished()
+        }
+    }
+
+    private var emptyQueue: RPCStep {
+        .init("web.update_ui", result: ["connected": true, "stats": [:], "torrents": [:]])
+    }
+
     private var connected: [RPCStep] {
         [
             .init("auth.login", result: true),
@@ -169,21 +273,30 @@ final class DelugeClientTests: XCTestCase {
 private struct RPCStep: @unchecked Sendable {
     let method: String
     let params: [Any]?
-    let result: Any
-    let error: Any
+    let reply: Reply
+
+    enum Reply {
+        case fields([String: Any])
+        case malformed
+        case httpFailure
+        case lostReply
+    }
 
     init(_ method: String, params: [Any]? = nil, result: Any) {
-        self.method = method
-        self.params = params
-        self.result = result
-        error = NSNull()
+        self.init(method, params: params, reply: .fields(["result": result, "error": NSNull()]))
     }
 
     init(_ method: String, params: [Any]? = nil, errorCode: Int) {
+        self.init(method, params: params, reply: .fields([
+            "result": NSNull(),
+            "error": ["code": errorCode, "message": "fixture error"]
+        ]))
+    }
+
+    init(_ method: String, params: [Any]? = nil, reply: Reply) {
         self.method = method
         self.params = params
-        result = NSNull()
-        error = ["code": errorCode, "message": "fixture error"]
+        self.reply = reply
     }
 }
 
@@ -195,7 +308,7 @@ private final class RPCScript: Sendable {
         self.steps = Mutex(steps)
     }
 
-    func response(for request: URLRequest) throws -> Data {
+    func response(for request: URLRequest) throws -> (status: Int, body: Data) {
         let body: Data
         if let data = request.httpBody {
             body = data
@@ -227,7 +340,17 @@ private final class RPCScript: Sendable {
             if let params = step.params {
                 XCTAssertEqual(payload["params"] as? NSArray, params as NSArray)
             }
-            return try JSONSerialization.data(withJSONObject: ["id": id, "result": step.result, "error": step.error])
+            switch step.reply {
+            case .fields(let fields):
+                let envelope = ["id": id].merging(fields) { _, supplied in supplied }
+                return (200, try JSONSerialization.data(withJSONObject: envelope))
+            case .malformed:
+                return (200, Data("{".utf8))
+            case .httpFailure:
+                return (503, try JSONSerialization.data(withJSONObject: ["id": id, "result": NSNull()]))
+            case .lostReply:
+                throw URLError(.networkConnectionLost)
+            }
         }
     }
 
@@ -247,12 +370,12 @@ private final class MockRPCProtocol: URLProtocol, @unchecked Sendable {
             let url = try XCTUnwrap(request.url)
             let host = try XCTUnwrap(url.host)
             let script = try XCTUnwrap(Self.scripts.withLock { $0[host] })
-            let data = try script.response(for: request)
+            let fixture = try script.response(for: request)
             let response = try XCTUnwrap(HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
+                url: url, statusCode: fixture.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]
             ))
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocol(self, didLoad: fixture.body)
             client?.urlProtocolDidFinishLoading(self)
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
