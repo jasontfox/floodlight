@@ -1,5 +1,7 @@
 # Torrent Inspector Visual Options
 
+The approved layout uses B at standard text sizes and A at accessibility sizes or when the tabs crowd.
+
 - **A. Scroll** puts details in one continuous screen with collapsible sections.
 - **B. Tabs** keeps the summary in view while switching between categories.
 - **C. Overview + pages** shows the summary first and opens each category on its own screen.
