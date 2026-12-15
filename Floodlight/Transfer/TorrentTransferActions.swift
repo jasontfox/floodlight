@@ -40,11 +40,20 @@ final class TorrentTransferActions {
         let torrent: TorrentStatus?
     }
 
+    struct StorageObservation: Equatable {
+        let revision = UUID()
+        let status: TorrentStorageStatus?
+    }
+
+    private enum OperationKind {
+        case transfer, removal, storage
+    }
+
     private struct Operation: Equatable {
         let token = UUID()
         let scope: Scope
         let id: String
-        let isRemoval: Bool
+        let kind: OperationKind
     }
 
     private struct TrackedRemoval {
@@ -56,6 +65,8 @@ final class TorrentTransferActions {
     private let currentConnection: () -> Scope?
     private let submit: (TorrentTransferCommand, String, URL, Int) async throws -> TorrentTransferOutcome
     private let submitRemoval: (TorrentRemovalChoice, String, URL, Int) async throws -> TorrentTransferOutcome
+    private let submitStorage: (TorrentStorageCommand, String, URL, Int) async throws -> TorrentStorageSubmission
+    private let readStorage: (String, URL, Int) async throws -> TorrentStorageStatus?
     private let snapshot: () async throws -> TorrentSnapshot
 
     private var scope: Scope?
@@ -63,6 +74,10 @@ final class TorrentTransferActions {
     private var task: Task<Void, Never>?
     private var feedbackByID: [String: Feedback] = [:]
     private var observations: [String: TransferObservation] = [:]
+
+    private var storage: [String: TorrentStorageProgress] = [:]
+    private var storageReadFailures: [String: String] = [:]
+    private var storageObservations: [String: StorageObservation] = [:]
 
     private var removals: [String: TrackedRemoval] = [:]
     private var removalResult: RemovalObservation?
@@ -88,12 +103,20 @@ final class TorrentTransferActions {
         currentConnection: @escaping () -> Scope?,
         submit: @escaping (TorrentTransferCommand, String, URL, Int) async throws -> TorrentTransferOutcome,
         submitRemoval: @escaping (TorrentRemovalChoice, String, URL, Int) async throws -> TorrentTransferOutcome,
+        submitStorage: @escaping (TorrentStorageCommand, String, URL, Int) async throws -> TorrentStorageSubmission = {
+            _, _, _, _ in throw DelugeError.unexpectedResponse
+        },
+        readStorage: @escaping (String, URL, Int) async throws -> TorrentStorageStatus? = {
+            _, _, _ in throw DelugeError.unexpectedResponse
+        },
         snapshot: @escaping () async throws -> TorrentSnapshot
     ) {
         self.queue = queue
         self.currentConnection = currentConnection
         self.submit = submit
         self.submitRemoval = submitRemoval
+        self.submitStorage = submitStorage
+        self.readStorage = readStorage
         self.snapshot = snapshot
     }
 
@@ -118,7 +141,30 @@ final class TorrentTransferActions {
     }
 
     func isRemoving(id: String) -> Bool {
-        pendingID == id && operation?.isRemoval == true
+        pendingID == id && operation?.kind == .removal
+    }
+
+    func isUpdatingStorage(id: String) -> Bool {
+        pendingID == id && operation?.kind == .storage
+    }
+
+    func storageProgress(for id: String) -> TorrentStorageProgress? {
+        guard scope == currentConnection() else { return nil }
+        return storage[id]
+    }
+
+    func storageObservation(for id: String) -> StorageObservation? {
+        guard scope == currentConnection() else { return nil }
+        return storageObservations[id]
+    }
+
+    func storageReadFailure(for id: String) -> String? {
+        guard scope == currentConnection() else { return nil }
+        return storageReadFailures[id]
+    }
+
+    func requiresStorageRefresh(for id: String) -> Bool {
+        storageProgress(for: id)?.requiresRefresh == true
     }
 
     func matchesCurrentScope(_ scope: Scope) -> Bool {
@@ -138,6 +184,9 @@ final class TorrentTransferActions {
         scope = current
         feedbackByID.removeAll()
         observations.removeAll()
+        storage.removeAll()
+        storageReadFailures.removeAll()
+        storageObservations.removeAll()
         removals.removeAll()
         removalResult = nil
         notice = nil
@@ -154,7 +203,7 @@ final class TorrentTransferActions {
         initialState: String?,
         expectedScope: Scope? = nil
     ) {
-        guard feedback(for: id) == nil, !requiresRemovalRefresh(for: id),
+        guard feedback(for: id) == nil, !requiresRemovalRefresh(for: id), !requiresStorageRefresh(for: id),
               let operation = begin(id: id, expectedScope: expectedScope) else { return }
         task = Task { [weak self] in
             guard let self else { return }
@@ -162,7 +211,7 @@ final class TorrentTransferActions {
             do {
                 let outcome = try await submitWhenReady(operation) { id, endpoint, revision in
                     try await self.submit(command, id, endpoint, revision)
-                }
+                } failure: { .unsent($0) }
                 try checkCurrent(operation)
                 switch outcome {
                 case .acknowledged:
@@ -192,8 +241,8 @@ final class TorrentTransferActions {
     }
 
     func remove(_ choice: TorrentRemovalChoice, id: String, expectedScope: Scope) {
-        guard !requiresRemovalRefresh(for: id),
-              let operation = begin(id: id, expectedScope: expectedScope, isRemoval: true) else { return }
+        guard !requiresRemovalRefresh(for: id), !requiresStorageRefresh(for: id),
+              let operation = begin(id: id, expectedScope: expectedScope, kind: .removal) else { return }
         removals[id] = nil
         queue.retainRemovalRow(id: id)
         task = Task { [weak self] in
@@ -202,7 +251,7 @@ final class TorrentTransferActions {
             do {
                 let outcome = try await submitWhenReady(operation) { id, endpoint, revision in
                     try await self.submitRemoval(choice, id, endpoint, revision)
-                }
+                } failure: { .unsent($0) }
                 try checkCurrent(operation)
                 switch outcome {
                 case .acknowledged:
@@ -230,7 +279,7 @@ final class TorrentTransferActions {
 
     func refreshRemoval(id: String, expectedScope: Scope) {
         guard requiresRemovalRefresh(for: id), let removal = removals[id],
-              let operation = begin(id: id, expectedScope: expectedScope, isRemoval: true) else { return }
+              let operation = begin(id: id, expectedScope: expectedScope, kind: .removal) else { return }
         task = Task { [weak self] in
             guard let self else { return }
             defer { finish(operation) }
@@ -238,11 +287,113 @@ final class TorrentTransferActions {
         }
     }
 
-    private func begin(id: String, expectedScope: Scope?, isRemoval: Bool = false) -> Operation? {
+    func performStorage(_ command: TorrentStorageCommand, id: String, expectedScope: Scope) {
+        guard !requiresRemovalRefresh(for: id), !requiresStorageRefresh(for: id),
+              let operation = begin(id: id, expectedScope: expectedScope, kind: .storage) else { return }
+        storageReadFailures[id] = nil
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { finish(operation) }
+            do {
+                let submission = try await submitWhenReady(operation) { id, endpoint, revision in
+                    try await self.submitStorage(command, id, endpoint, revision)
+                } failure: {
+                    TorrentStorageSubmission(outcome: .unsent($0), baseline: nil)
+                }
+                try checkCurrent(operation)
+                storage[id] = TorrentStorageProgress(command: command, submission: submission)
+                if let baseline = submission.baseline, baseline.hash == id {
+                    storageObservations[id] = StorageObservation(status: baseline)
+                }
+                if submission.outcome == .acknowledged {
+                    await observeStorage(operation)
+                }
+            } catch {
+                // Scope change or cancellation prevents publishing the submission.
+            }
+        }
+    }
+
+    func refreshStorage(id: String, expectedScope: Scope) {
+        guard !requiresRemovalRefresh(for: id),
+              let operation = begin(id: id, expectedScope: expectedScope, kind: .storage) else { return }
+        storageReadFailures[id] = nil
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { finish(operation) }
+            do {
+                let deadline = ContinuousClock().now + .seconds(13)
+                while true {
+                    do {
+                        try await readStorage(operation, refreshing: true)
+                        break
+                    } catch ConnectionStore.StoreError.busy where ContinuousClock().now < deadline {
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, self.operation == operation,
+                      currentConnection() == operation.scope else { return }
+                storageReadFailures[id] = ConnectionStore.message(for: error)
+            }
+        }
+    }
+
+    private func observeStorage(_ operation: Operation) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(12)
+        let timeout = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await clock.sleep(until: deadline)
+                try checkCurrent(operation)
+                task?.cancel()
+            } catch {
+                // The observation ended before its deadline.
+            }
+        }
+        defer {
+            timeout.cancel()
+            if self.operation == operation, currentConnection() == operation.scope {
+                storage[operation.id]?.interrupt()
+            }
+        }
+        do {
+            while clock.now < deadline {
+                try await readStorage(operation, refreshing: false, deadline: deadline)
+                guard storage[operation.id]?.feedback == .waiting else { return }
+                try await clock.sleep(until: min(deadline, clock.now + .seconds(1)))
+            }
+        } catch {
+            // An interruption leaves the last observed status and an unresolved result.
+        }
+    }
+
+    private func readStorage(
+        _ operation: Operation,
+        refreshing: Bool,
+        deadline: ContinuousClock.Instant? = nil
+    ) async throws {
+        try checkCurrent(operation)
+        let id = operation.id
+        let observed = try await readStorage(id, operation.scope.endpoint, operation.scope.profileRevision)
+        try checkCurrent(operation)
+        if let deadline, ContinuousClock().now >= deadline { throw CancellationError() }
+        if let observed {
+            guard observed.hash == id else { throw DelugeError.unexpectedResponse }
+            storage[id]?.record(observed, refreshing: refreshing)
+        } else {
+            storage[id] = nil
+            feedbackByID[id] = nil
+        }
+        storageObservations[id] = StorageObservation(status: observed)
+    }
+
+    private func begin(id: String, expectedScope: Scope?, kind: OperationKind = .transfer) -> Operation? {
         connectionDidChange()
         guard let scope, expectedScope == nil || scope == expectedScope,
               queue.matches(scope), operation == nil, !id.isEmpty else { return nil }
-        let operation = Operation(scope: scope, id: id, isRemoval: isRemoval)
+        let operation = Operation(scope: scope, id: id, kind: kind)
         self.operation = operation
         queue.invalidateRefresh()
         return operation
@@ -265,16 +416,17 @@ final class TorrentTransferActions {
         }
     }
 
-    private func submitWhenReady(
+    private func submitWhenReady<Result>(
         _ operation: Operation,
-        submit: (String, URL, Int) async throws -> TorrentTransferOutcome
-    ) async throws -> TorrentTransferOutcome {
+        submit: (String, URL, Int) async throws -> Result,
+        failure: (String) -> Result
+    ) async throws -> Result {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(13)
         while true {
             try checkCurrent(operation)
             guard clock.now < deadline else {
-                return .unsent(String(localized: "Deluge remained busy."))
+                return failure(String(localized: "Deluge remained busy."))
             }
             do {
                 return try await submit(operation.id, operation.scope.endpoint, operation.scope.profileRevision)
@@ -285,7 +437,7 @@ final class TorrentTransferActions {
                 throw CancellationError()
             } catch {
                 try checkCurrent(operation)
-                return .unsent(ConnectionStore.message(for: error))
+                return failure(ConnectionStore.message(for: error))
             }
         }
     }

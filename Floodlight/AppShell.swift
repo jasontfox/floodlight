@@ -28,6 +28,12 @@ struct AppShell: View {
             submitRemoval: { choice, id, endpoint, revision in
                 try await connection.removeTorrent(choice, id: id, endpoint: endpoint, profileRevision: revision)
             },
+            submitStorage: { command, id, endpoint, revision in
+                try await connection.submitStorage(command, id: id, endpoint: endpoint, profileRevision: revision)
+            },
+            readStorage: { id, endpoint, revision in
+                try await connection.storageStatus(id: id, endpoint: endpoint, profileRevision: revision)
+            },
             snapshot: { try await connection.snapshot() }
         ))
     }
