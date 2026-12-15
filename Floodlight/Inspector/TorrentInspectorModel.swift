@@ -168,8 +168,11 @@ final class TorrentInspectorModel {
 
     private func load(_ section: InspectorSection) async throws {
         switch section {
-        case .overview, .storage, .options:
+        case .overview:
             let keys = TorrentInspectorContent.overviewKeys
+            replaceScalars(in: keys, with: try await status(keys))
+        case .storage, .options:
+            let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.fields(for: section))
             replaceScalars(in: keys, with: try await status(keys))
         case .files:
             try await loadFiles()
@@ -227,7 +230,6 @@ final class TorrentInspectorModel {
     }
 
     private func loadFiles() async throws {
-        let tree: [InspectorFile]?
         let webResult: TorrentJSON?
         do {
             webResult = try await read(.fileTree)
@@ -237,12 +239,11 @@ final class TorrentInspectorModel {
             webResult = nil
         }
         let metadataKeys = ["hash"] + InspectorMetadata.keys
-        if let webResult, InspectorFile.webTree(webResult, originals: [:]) != nil {
+        if let webResult, let tree = InspectorFile.webTree(webResult) {
             let values = try await status(metadataKeys + ["orig_files"])
-            let originals = InspectorFile.originalPaths(values["orig_files"])
-            tree = InspectorFile.webTree(webResult, originals: originals)
-            if let tree, !tree.isEmpty || values["num_files"]?.inspectorNonnegativeInteger ?? 0 == 0 {
-                files = tree
+            if !tree.isEmpty || (values["num_files"]?.inspectorNonnegativeInteger ?? 0) == 0 {
+                let originals = InspectorFile.originalPaths(values["orig_files"])
+                files = tree.map { $0.addingOriginalPaths(originals) }
                 replaceScalars(in: metadataKeys, with: values)
                 return
             }
