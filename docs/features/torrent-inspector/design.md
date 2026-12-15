@@ -4,7 +4,7 @@ A queue row opens read-only details for that torrent. The inspector belongs to T
 
 ## Visual approval
 
-**Pending Jason’s selection.** The three treatments under review are A (Scroll), B (Tabs), and C (Overview with drill-down). Each should show the same torrent data in light and dark mode at larger text sizes, with a wrapping long title and examples of loading, empty, and error states. The shared design calls for a compact transfer summary, status expressed in text as well as color, system Dynamic Type, 44 pt minimum targets, and space near the summary for later torrent actions. This increment displays only inspectable values and navigation controls. Record Jason’s selection here and complete design review before writing the implementation plan. [Floodlight design reference](../../../DESIGN.md)
+**Pending Jason’s selection.** The [visual options](visual-options.md) are A (Scroll), B (Tabs), and C (Overview + pages). Each should show the same torrent data in light and dark mode at larger text sizes, with a wrapping long title and examples of loading, empty, and error states. The shared design calls for a compact transfer summary, status expressed in text as well as color, system Dynamic Type, 44 pt minimum targets, and space near the summary for later torrent actions. This increment displays only inspectable values and navigation controls. Record Jason’s selection here and complete design review before writing the implementation plan. [Floodlight design reference](../../../DESIGN.md)
 
 ## Selected torrent and request scope
 
