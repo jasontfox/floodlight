@@ -8,7 +8,7 @@ Add an iPhone SwiftUI app and a shared `Floodlight` scheme with an XCTest UI tes
 
 ## First launch
 
-Open on Torrents. Show “Connect to Deluge” with a short explanation and an **Open Server** button that selects the Server tab. Keep Torrents, Server, and Settings available from the tab bar. Server shows “No server configured” and explains that this build has no connection setup. Settings offers **System**, **Light**, and **Dark** with the choice persisted locally and System as the default. Server and Settings scroll with larger text. Torrent rows, transfer totals, connection forms, and spacing preferences arrive with the features that use them.
+Open on Torrents. Show “No server configured” and “Deluge connection setup arrives in the next release.” A **View Server status** button selects the Server tab, which shows the current setup status. Keep Torrents, Server, and Settings available from the tab bar. Settings offers **System**, **Light**, and **Dark** with the choice persisted locally and System as the default. Server and Settings scroll with larger text. Torrent rows, transfer totals, connection forms, and spacing preferences arrive with the features that use them.
 
 ## Appearance
 
