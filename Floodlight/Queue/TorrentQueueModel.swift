@@ -36,7 +36,7 @@ final class TorrentQueueModel {
 
     private(set) var endpoint: DelugeEndpoint?
     private(set) var profileRevision = 0
-    private var endpointRevision = 0
+    private var refreshRevision = 0
 
     var visibleTorrents: [TorrentStatus] {
         (snapshot?.torrents ?? [])
@@ -53,31 +53,48 @@ final class TorrentQueueModel {
         guard endpoint != self.endpoint || profileRevision != self.profileRevision else { return }
         self.endpoint = endpoint
         self.profileRevision = profileRevision
-        endpointRevision += 1
+        invalidateRefresh()
         snapshot = nil
         lastUpdated = nil
+        problem = nil
+    }
+
+    func invalidateRefresh() {
+        refreshRevision += 1
+    }
+
+    func applyTransferSnapshot(_ snapshot: TorrentSnapshot, scope: TorrentTransferActions.Scope) -> Bool {
+        guard !Task.isCancelled, endpoint?.baseURL == scope.endpoint, profileRevision == scope.profileRevision else {
+            return false
+        }
+        invalidateRefresh()
+        apply(snapshot)
+        return true
+    }
+
+    private func apply(_ snapshot: TorrentSnapshot) {
+        self.snapshot = snapshot
+        lastUpdated = .now
         problem = nil
     }
 
     @discardableResult
     func refresh(load: () async throws -> TorrentSnapshot) async -> Bool {
         guard !Task.isCancelled, !isRefreshing else { return false }
-        let revision = endpointRevision
+        let revision = refreshRevision
         isRefreshing = true
         defer { isRefreshing = false }
 
         do {
             let loaded = try await load()
-            guard !Task.isCancelled, revision == endpointRevision else { return false }
-            snapshot = loaded
-            lastUpdated = .now
-            problem = nil
+            guard !Task.isCancelled, revision == refreshRevision else { return false }
+            apply(loaded)
         } catch is CancellationError {
             return false
         } catch ConnectionStore.StoreError.busy {
             return false
         } catch {
-            guard !Task.isCancelled, revision == endpointRevision else { return false }
+            guard !Task.isCancelled, revision == refreshRevision else { return false }
             problem = QueueProblem(error: error)
         }
         return true
