@@ -110,6 +110,7 @@ final class TorrentQueueTests: XCTestCase {
     @MainActor
     func testPreCanceledStoreSnapshotPreservesStatusAndResult() async {
         let store = ConnectionStore()
+        store.draftURL = "https://"
         await store.saveAndTest()
         let status = store.status.title
         let result = store.result
@@ -127,6 +128,7 @@ final class TorrentQueueTests: XCTestCase {
     @MainActor
     func testStoreDiscardsSuccessfulReadAfterCancellation() async {
         let store = ConnectionStore()
+        store.draftURL = "https://"
         await store.saveAndTest()
         let status = store.status.title
         let result = store.result
