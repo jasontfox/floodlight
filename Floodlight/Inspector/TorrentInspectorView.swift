@@ -114,11 +114,13 @@ struct TorrentInspectorView: View {
             presenting: removalConfirmation
         ) { confirmation in
             Button("Remove Torrent, Keep Data", role: .destructive) {
+                guard !model.isRemoved else { return }
                 transfers.remove(.keepData, id: confirmation.id, expectedScope: confirmation.scope)
             }
             .accessibilityIdentifier("inspector-remove-keep-data")
 
             Button("Remove Torrent and Delete Data", role: .destructive) {
+                guard !model.isRemoved else { return }
                 transfers.remove(.deleteData, id: confirmation.id, expectedScope: confirmation.scope)
             }
             .accessibilityIdentifier("inspector-remove-delete-data")
@@ -127,6 +129,9 @@ struct TorrentInspectorView: View {
                 .accessibilityIdentifier("inspector-remove-cancel")
         } message: { _ in
             Text("Delete Data permanently deletes the torrent’s downloaded files on the Deluge server.")
+        }
+        .onChange(of: model.isRemoved) { _, isRemoved in
+            if isRemoved { removalConfirmation = nil }
         }
         .onChange(of: transfers.matchesCurrentScope(scope)) { _, matches in
             if !matches { removalConfirmation = nil }
