@@ -195,6 +195,14 @@ final class Harness {
     private(set) var attempts = 0
     private(set) var reads = 0
     private(set) var removalAttempts = 0
+    private(set) var storageAttempts = 0
+    private(set) var storageReads = 0
+    var submitStorage: @MainActor (TorrentStorageCommand, String) async throws -> TorrentStorageSubmission = {
+        _, _ in .init(outcome: .unconfirmed, baseline: nil)
+    }
+    var readStorage: @MainActor (String) async throws -> TorrentStorageStatus? = { _ in
+        throw DelugeError.unreachable
+    }
     var scope: TorrentTransferActions.Scope { .init(endpoint: endpoint.baseURL, profileRevision: revision) }
     var submitRemoval: @MainActor (TorrentRemovalChoice, String) async throws -> TorrentTransferOutcome = {
         _, _ in .acknowledged
@@ -216,6 +224,18 @@ final class Harness {
             XCTAssertEqual(profileRevision, revision)
             removalAttempts += 1
             return try await submitRemoval(choice, id)
+        },
+        submitStorage: { [unowned self] command, id, url, profileRevision in
+            XCTAssertEqual(url, endpoint.baseURL)
+            XCTAssertEqual(profileRevision, revision)
+            storageAttempts += 1
+            return try await submitStorage(command, id)
+        },
+        readStorage: { [unowned self] id, url, profileRevision in
+            XCTAssertEqual(url, endpoint.baseURL)
+            XCTAssertEqual(profileRevision, revision)
+            storageReads += 1
+            return try await readStorage(id)
         },
         snapshot: { [unowned self] in
             reads += 1

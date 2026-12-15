@@ -341,6 +341,144 @@ final class DelugeClientTests: XCTestCase {
         }
     }
 
+    func testStorageSendsExactIDListAndUnmodifiedDestination() async throws {
+        let destination = "/new location//"
+        let attempts: [(TorrentStorageCommand, String, [Any])] = [
+            (.move(destination: destination), "core.move_storage", [["selected"], destination]),
+            (.recheck, "core.force_recheck", [["selected"]])
+        ]
+        for (command, method, params) in attempts {
+            let (client, script) = try mock(connected + [
+                emptyQueue, storageRead(storagePreflight), .init(method, params: params, result: NSNull())
+            ])
+            _ = try await client.connect(password: "test-password")
+            let submission = try await client.submitStorage(command, id: "selected")
+            XCTAssertEqual(submission.outcome, .acknowledged)
+            XCTAssertEqual(submission.baseline?.location, "/downloads")
+            XCTAssertEqual(submission.baseline?.progress, 100)
+            XCTAssertEqual(submission.baseline?.hasMetadata, true)
+            script.assertFinished()
+        }
+    }
+
+    func testStoragePreflightRejectsIneligiblePathsIdentityAndMetadata() async throws {
+        var cases = ["", "relative", "/downloads//", "C:/new", "/downloads/../new"].map {
+            (TorrentStorageCommand.move(destination: $0), storagePreflight)
+        }
+        for overrides in [["hash": "SELECTED"], ["hash": 42], ["state": "Moving"], ["num_pieces": 0]] as [[String: Any]] {
+            cases.append((.recheck, storagePreflight.merging(overrides) { _, new in new }))
+        }
+        for (command, preflight) in cases {
+            let (client, script) = try mock(connected + [emptyQueue, storageRead(preflight)])
+            _ = try await client.connect(password: "test-password")
+            let submission = try await client.submitStorage(command, id: "selected")
+            guard case .unsent = submission.outcome else {
+                XCTFail("Expected unsent for \(command), \(preflight)")
+                continue
+            }
+            script.assertFinished()
+        }
+    }
+
+    @MainActor
+    func testStorageRechecksScopeImmediatelyBeforeDispatch() async throws {
+        struct ChangedScope: Error {}
+        let (client, script) = try mock(connected + [emptyQueue, storageRead(storagePreflight)])
+        _ = try await client.connect(password: "test-password")
+        var checks = 0
+        do {
+            _ = try await client.submitStorage(.recheck, id: "selected") {
+                checks += 1
+                if checks == 3 { throw ChangedScope() }
+            }
+            XCTFail("Expected the changed scope to prevent dispatch")
+        } catch is ChangedScope {
+            XCTAssertEqual(checks, 3)
+        }
+        script.assertFinished()
+    }
+
+    func testStorageLostAndMalformedRepliesNeverReplay() async throws {
+        let replies: [RPCStep.Reply] = [
+            .lostReply, .malformed, .httpFailure, .fields(["result": true]),
+            .fields(["result": NSNull(), "id": -1]), .fields(["error": NSNull()])
+        ]
+        for reply in replies {
+            let (client, script) = try mock(connected + [
+                emptyQueue, storageRead(storagePreflight),
+                .init("core.force_recheck", params: [["selected"]], reply: reply), emptyQueue
+            ])
+            _ = try await client.connect(password: "test-password")
+            let submission = try await client.submitStorage(.recheck, id: "selected")
+            XCTAssertEqual(submission.outcome, .unconfirmed)
+            XCTAssertEqual(submission.baseline?.hash, "selected")
+            _ = try await client.snapshot()
+            script.assertFinished()
+        }
+    }
+
+    func testStorageWebRejectionAndSessionExpiryNeverReplay() async throws {
+        for code in [1, 2] {
+            let afterRejection = code == 1 ? connected + [emptyQueue] : [emptyQueue]
+            let (client, script) = try mock(connected + [
+                emptyQueue, storageRead(storagePreflight),
+                .init("core.force_recheck", params: [["selected"]], errorCode: code)
+            ] + afterRejection)
+            _ = try await client.connect(password: "test-password")
+            let submission = try await client.submitStorage(.recheck, id: "selected")
+            guard case .rejected = submission.outcome else { return XCTFail("Expected rejection for \(code)") }
+            if code == 1 {
+                await expect(.sessionExpired) { try await client.snapshot() }
+                _ = try await client.connect(password: "test-password")
+            } else {
+                _ = try await client.snapshot()
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testStorageAbsenceRequiresMembershipAndExactStatusIdentity() async throws {
+        for (result, present) in [([:], false), ([:], true), (["hash": "other", "state": "Seeding"], true)] {
+            var steps = connected + [emptyQueue, storageRead(result)]
+            if result.isEmpty {
+                steps.append(.init("core.get_session_state", params: [], result: present ? ["selected"] : ["other"]))
+            }
+            let (client, script) = try mock(steps)
+            _ = try await client.connect(password: "test-password")
+            if present {
+                await expect(.unexpectedResponse) { try await client.storageStatus(id: "selected") }
+            } else {
+                let status = try await client.storageStatus(id: "selected")
+                XCTAssertNil(status)
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testStorageUsesLegacyLocationAndIgnoresInvalidProgress() async throws {
+        let result: [String: Any] = ["hash": "selected", "state": "Paused", "save_path": "/legacy",
+                                     "download_location": "", "progress": 101, "piece_length": 16384]
+        let (client, script) = try mock(connected + [emptyQueue, storageRead(result)])
+        _ = try await client.connect(password: "test-password")
+        let status = try await client.storageStatus(id: "selected")
+        XCTAssertEqual(status?.location, "/legacy")
+        XCTAssertNil(status?.progress)
+        XCTAssertEqual(status?.hasMetadata, true)
+        script.assertFinished()
+    }
+
+    private func storageRead(_ result: [String: Any]) -> RPCStep {
+        .init("core.get_torrent_status", params: ["selected", [
+            "hash", "state", "download_location", "save_path", "progress", "message",
+            "num_pieces", "num_files", "piece_length", "total_size"
+        ]], result: result)
+    }
+
+    private var storagePreflight: [String: Any] {
+        ["hash": "selected", "state": "Seeding", "download_location": "/downloads",
+         "progress": 100, "num_pieces": 2]
+    }
+
     private var removalPreflight: RPCStep {
         .init("core.get_torrent_status", params: ["selected", ["hash"]], result: ["hash": "selected"])
     }
