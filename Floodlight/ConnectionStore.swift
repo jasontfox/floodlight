@@ -157,6 +157,12 @@ final class ConnectionStore {
             result = nil
             return snapshot
         } catch {
+            if let delugeError = error as? DelugeError,
+               delugeError == .sessionExpired || delugeError == .daemonUnavailable {
+                let previous = client
+                client = nil
+                await previous?.close()
+            }
             status = .failed
             result = message(for: error, pinned: saved.fingerprint != nil)
             throw error
