@@ -11,6 +11,10 @@ struct BrandPalette {
     var selectedControl: Color { adaptive(0xE9EFF5, 0x2A3646) }
     var accent: Color { adaptive(0x235677, 0x9AD2F0) }
     var connected: Color { adaptive(0x257054, 0x89D8AD) }
+    var paused: Color { adaptive(0x85580E, 0xFFCF8C) }
+    var summary: Color { adaptive(0x162940, 0x222F43) }
+    var summaryText: Color { adaptive(0xFFFFFF, 0xF6F8FC) }
+    var summaryLabel: Color { adaptive(0xBACAE0, 0xBDCCE0) }
     var badge: Color { adaptive(0x162940, 0x314860) }
     var badgeEdge: Color { scheme == .dark ? Color(hex: 0x5C748F) : .clear }
     var action: Color { Color(hex: 0xDCEA9B) }
@@ -37,6 +41,7 @@ struct BrandHeader: View {
 
     var serverName: String?
     var status: LocalizedStringKey = "No server"
+    var isConnected = false
 
     var body: some View {
         let palette = BrandPalette(scheme: scheme)
@@ -75,7 +80,7 @@ struct BrandHeader: View {
                 }
             } icon: {
                 Circle()
-                    .fill(serverName == nil ? palette.secondaryText : palette.connected)
+                    .fill(isConnected ? palette.connected : palette.secondaryText)
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
             }
