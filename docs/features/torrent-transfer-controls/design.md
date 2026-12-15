@@ -18,7 +18,13 @@ For a rejected call, retain the last state, show a brief reason when available, 
 
 ## Alternatives
 
-A swipe action saves space but hides an everyday queue control. An always-visible button also gives the row and its action distinct accessibility targets. An optimistic update makes the interface respond quickly but can show a resumed transfer as active while Deluge still reports Queued or Paused. Showing progress until Deluge responds preserves filter accuracy. Separate queue and Details command owners could submit twice during navigation. Both surfaces share one action state.
+- A swipe action saves space and hides an everyday queue control. A visible button gives the row and its action distinct accessibility targets.
+- An optimistic update responds quickly and can show a transfer as active while Deluge still reports Queued or Paused. Showing progress until Deluge responds preserves filter accuracy.
+- Separate queue and Details command owners could submit twice during navigation. Both surfaces share one action state.
+
+## Limits and safeguards
+
+The connection gate serializes requests. Each action adds one keyed preflight and at most two compact snapshots, regardless of queue size. The action uses the saved endpoint, existing authentication and certificate checks, and one validated torrent ID. Another Deluge client can change the same torrent between reads. Report the latest confirmed state and leave any new command to the user.
 
 ## Verification
 
