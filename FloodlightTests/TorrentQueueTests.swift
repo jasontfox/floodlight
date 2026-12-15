@@ -150,6 +150,7 @@ final class TorrentQueueTests: XCTestCase {
         TorrentStatus(id: id, name: name, state: state, progress: 42, downloadRate: rate, uploadRate: nil, eta: eta)
     }
 
+    @MainActor
     private func assertCanceled(_ task: Task<TorrentSnapshot, Error>, file: StaticString = #filePath, line: UInt = #line) async {
         do {
             _ = try await task.value
