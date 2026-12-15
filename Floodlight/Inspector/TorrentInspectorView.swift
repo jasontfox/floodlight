@@ -9,6 +9,7 @@ struct TorrentInspectorView: View {
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
+    @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
     let transfers: TorrentTransferActions
@@ -63,7 +64,16 @@ struct TorrentInspectorView: View {
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var active: Bool { isVisible && scenePhase == .active }
-    private var readsActive: Bool { active && !transfers.isRunning }
+    private var readsActive: Bool {
+        active && !transfers.isRunning && !transfers.requiresRemovalRefresh(for: model.hash)
+    }
+
+    private var isConfirmingRemoval: Binding<Bool> {
+        Binding(
+            get: { removalConfirmation != nil },
+            set: { if !$0 { removalConfirmation = nil } }
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,6 +107,30 @@ struct TorrentInspectorView: View {
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
+        .confirmationDialog(
+            "Remove \(removalConfirmation?.name ?? "")?",
+            isPresented: isConfirmingRemoval,
+            titleVisibility: .visible,
+            presenting: removalConfirmation
+        ) { confirmation in
+            Button("Remove Torrent, Keep Data", role: .destructive) {
+                transfers.remove(.keepData, id: confirmation.id, expectedScope: confirmation.scope)
+            }
+            .accessibilityIdentifier("inspector-remove-keep-data")
+
+            Button("Remove Torrent and Delete Data", role: .destructive) {
+                transfers.remove(.deleteData, id: confirmation.id, expectedScope: confirmation.scope)
+            }
+            .accessibilityIdentifier("inspector-remove-delete-data")
+
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("inspector-remove-cancel")
+        } message: { _ in
+            Text("Delete Data permanently deletes the torrent’s downloaded files on the Deluge server.")
+        }
+        .onChange(of: transfers.matchesCurrentScope(scope)) { _, matches in
+            if !matches { removalConfirmation = nil }
+        }
         .onChange(of: transfers.observation(for: model.hash), initial: true) { _, observation in
             guard let observation, observation != initialTransferObservation else { return }
             model.applyTransferObservation(observation.torrent)
@@ -109,6 +143,7 @@ struct TorrentInspectorView: View {
             }
         }
         .onDisappear {
+            removalConfirmation = nil
             model.suspend()
         }
     }
@@ -141,6 +176,7 @@ struct TorrentInspectorView: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
+                .disabled(!readsActive)
                 .accessibilityLabel("Refresh torrent")
                 .accessibilityIdentifier("inspector-refresh")
             }
@@ -163,11 +199,35 @@ struct TorrentInspectorView: View {
             scope: scope, palette: palette, isQueue: false
         )
 
+        let removal = TorrentRemovalControl(
+            actions: transfers, id: model.hash, name: model.name, scope: scope, palette: palette,
+            confirm: { removalConfirmation = $0 }
+        )
+
         return VStack(alignment: .leading, spacing: 12) {
             heading
             TorrentInspectorSummary(model: model, palette: palette)
-            controls
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    controls
+                    removal
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        controls
+                        removal
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        controls
+                        removal
+                    }
+                }
+            }
             controls.feedback
+            removal.feedback
             if selectedCategory != .overview, case .failed = model.loadState(.overview) {
                 Text(model.hasLoaded(.overview) ? "Transfer summary is out of date" : "Could not load transfer summary")
                     .font(.subheadline)

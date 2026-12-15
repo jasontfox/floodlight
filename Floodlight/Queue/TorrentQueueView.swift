@@ -43,6 +43,10 @@ struct TorrentQueueView: View {
                         serverButton("Set Up Server")
                     }
                 } else if model.endpoint == context.endpoint && model.profileRevision == context.profileRevision, let snapshot = model.snapshot {
+                    if let notice = transfers.removalNotice {
+                        removalNotice(notice)
+                    }
+
                     summary(snapshot)
                     filterControls
 
@@ -98,9 +102,32 @@ struct TorrentQueueView: View {
         }
     }
 
+    private func removalNotice(_ notice: TorrentTransferActions.RemovalNotice) -> some View {
+        let message: LocalizedStringKey = switch notice {
+        case .deleteRequested: "Torrent removed. Deluge was asked to delete its files."
+        case .deletionUnconfirmed: "Torrent is no longer in Deluge. File deletion is unconfirmed."
+        }
+
+        return statusCard(message, id: "queue-removal-notice") {
+            Button {
+                transfers.dismissRemovalNotice()
+            } label: {
+                Text("Dismiss")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(palette.selectedControl, in: .rect(cornerRadius: 10))
+                    .contentShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("queue-removal-notice-dismiss")
+        }
+    }
+
     private func summary(_ snapshot: TorrentSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(snapshot.torrents.count) total")
+            Text("\(model.torrents.count) total")
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(palette.summaryLabel)
                 .accessibilityIdentifier("queue-count")
@@ -205,7 +232,7 @@ struct TorrentQueueView: View {
     private var torrentList: some View {
         let torrents = model.visibleTorrents
 
-        if model.snapshot?.torrents.isEmpty == true {
+        if model.torrents.isEmpty {
             statusCard("No torrents on this server.", id: "queue-empty-server") {}
         } else if torrents.isEmpty {
             statusCard("No torrents match this filter.", id: "queue-empty-filter") {}
