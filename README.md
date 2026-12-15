@@ -2,7 +2,7 @@
 
 Floodlight is a native Swift iOS app for managing a Deluge server on your local network. The goal is to cover the everyday and advanced workflows available in Deluge's web clients. Your Deluge server handles torrent transfers. Network access is managed outside the app, including any VPN or Tailscale setup.
 
-The initial build includes the Torrents, Server, and Settings tabs and light and dark appearances. It opens without a server.
+Open **Server**, enter your Deluge Web URL and password, and tap **Save & Test**. Floodlight supports HTTP and HTTPS, including a reverse-proxy path. HTTP sends the password without encryption. For a self-signed HTTPS certificate, compare the displayed SHA-256 fingerprint with your server before approving it. The Deluge Web interface must have exactly one configured daemon. The Torrents tab shows connection setup status.
 
 ## Build and test
 
@@ -13,7 +13,7 @@ List simulator destinations, then run the tests with a simulator ID from that li
 ```sh
 xcodebuild -scheme Floodlight -showdestinations
 xcodebuild -scheme Floodlight -destination 'platform=iOS Simulator,id=<simulator-id>' \
-  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+  -parallel-testing-enabled NO test
 ```
 
 See the [design reference](DESIGN.md) for the visual treatment and [Contributing](CONTRIBUTING.md) for the development, release, and test workflow.

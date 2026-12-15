@@ -1,0 +1,225 @@
+import Foundation
+
+struct TorrentSnapshot: Equatable, Sendable {
+    let torrents: [TorrentStatus]
+    let downloadRate: Int?
+    let uploadRate: Int?
+}
+
+struct TorrentStatus: Equatable, Sendable {
+    let id: String
+    let name: String
+    let state: String
+    let progress: Double
+    let downloadRate: Int?
+    let uploadRate: Int?
+    let eta: Int?
+}
+
+actor DelugeClient {
+    private let endpoint: DelugeEndpoint
+    private let session: URLSession
+    private let delegate: DelugeSessionDelegate
+    private var requestID = 0
+    private var closed = false
+    private var connecting = false
+    private var authenticated = false
+
+    init(
+        endpoint: DelugeEndpoint,
+        approvedFingerprint: String? = nil,
+        configuration: URLSessionConfiguration = .ephemeral
+    ) {
+        self.endpoint = endpoint
+        delegate = DelugeSessionDelegate(endpoint: endpoint, approvedFingerprint: approvedFingerprint)
+        // Keep the injectable protocol classes and time limits from the supplied configuration.
+        let ephemeral = URLSessionConfiguration.ephemeral
+        ephemeral.protocolClasses = configuration.protocolClasses
+        ephemeral.timeoutIntervalForRequest = min(configuration.timeoutIntervalForRequest, 8)
+        ephemeral.timeoutIntervalForResource = min(configuration.timeoutIntervalForResource, 12)
+        ephemeral.urlCredentialStorage = nil
+        ephemeral.urlCache = nil
+        session = URLSession(configuration: ephemeral, delegate: delegate, delegateQueue: nil)
+    }
+
+    @discardableResult
+    func connect(password: String) async throws -> TorrentSnapshot {
+        guard !closed, !connecting else { throw DelugeError.unexpectedResponse }
+        connecting = true
+        authenticated = false
+        defer { connecting = false }
+
+        if endpoint.isHTTPS {
+            let _: Bool = try await rpc("auth.check_session")
+        }
+        let accepted: Bool = try await rpc("auth.login", params: [password])
+        guard accepted else { throw DelugeError.invalidPassword }
+
+        let hosts: [DaemonHost] = try await rpc("web.get_hosts")
+        guard hosts.count == 1, let host = hosts.first else { throw DelugeError.daemonSetup }
+
+        let connected: Bool = try await rpc("web.connected")
+        if !connected {
+            let _: [String]? = try await rpc("web.connect", params: [host.id], rpcFailure: .daemonUnavailable)
+            let verified: Bool = try await rpc("web.connected")
+            guard verified else { throw DelugeError.daemonUnavailable }
+        }
+        let snapshot = try await readSnapshot()
+        authenticated = true
+        return snapshot
+    }
+
+    func snapshot() async throws -> TorrentSnapshot {
+        guard !closed, authenticated, !connecting else { throw DelugeError.sessionExpired }
+        return try await readSnapshot()
+    }
+
+    func close() {
+        closed = true
+        authenticated = false
+        session.invalidateAndCancel()
+    }
+
+    private func readSnapshot() async throws -> TorrentSnapshot {
+        let fields = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
+        let result: SnapshotResult = try await rpc("web.update_ui", params: [fields, [String: String]()])
+        return try result.snapshot()
+    }
+
+    private func rpc<Result: Decodable>(
+        _ method: String, params: [Any] = [], rpcFailure: DelugeError = .unexpectedResponse
+    ) async throws -> Result {
+        guard !closed else { throw CancellationError() }
+        if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
+        requestID += 1
+        let id = requestID
+        var request = URLRequest(url: endpoint.rpcURL)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params, "id": id])
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if closed || Task.isCancelled { throw CancellationError() }
+            if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
+            throw await transportError(error)
+        }
+
+        guard !closed, !Task.isCancelled else { throw CancellationError() }
+        if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
+              response.url == endpoint.rpcURL
+        else { throw DelugeError.unexpectedResponse }
+        let decoder = JSONDecoder()
+        guard let envelope = try? decoder.decode(RPCEnvelope.self, from: data), envelope.id == id else {
+            throw DelugeError.unexpectedResponse
+        }
+        if let error = envelope.error {
+            if error.code == 1 && method != "auth.check_session" && method != "auth.login" {
+                throw DelugeError.sessionExpired
+            }
+            throw rpcFailure
+        }
+        guard let result = try? decoder.decode(RPCResult<Result>.self, from: data) else {
+            throw DelugeError.unexpectedResponse
+        }
+        return result.result
+    }
+
+    private func transportError(_ error: Error) async -> DelugeError {
+        switch (error as? URLError)?.code {
+        case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
+             .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection:
+            .certificateRejected
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+             .networkConnectionLost, .notConnectedToInternet, .dataNotAllowed:
+            await LocalNetworkProbe.isDenied(for: endpoint) ? .localNetworkDenied : .unreachable
+        default:
+            .unreachable
+        }
+    }
+}
+
+private struct RPCEnvelope: Decodable {
+    struct RPCError: Decodable {
+        let code: Int
+    }
+
+    let id: Int
+    let error: RPCError?
+}
+
+private struct RPCResult<Value: Decodable>: Decodable {
+    let result: Value
+}
+
+private struct DaemonHost: Decodable {
+    let id: String
+
+    init(from decoder: Decoder) throws {
+        var row = try decoder.unkeyedContainer()
+        id = try row.decode(String.self)
+        guard !id.isEmpty else { throw DelugeError.unexpectedResponse }
+    }
+}
+
+private struct SnapshotResult: Decodable {
+    private struct Torrent: Decodable {
+        let name: String
+        let state: String
+        let progress: Double
+        let downloadRate: Int?
+        let uploadRate: Int?
+        let eta: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case name, state, progress, eta
+            case downloadRate = "download_payload_rate"
+            case uploadRate = "upload_payload_rate"
+        }
+    }
+
+    private struct Stats: Decodable {
+        let downloadRate: Int?
+        let uploadRate: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case downloadRate = "download_rate"
+            case uploadRate = "upload_rate"
+        }
+    }
+
+    private enum CodingKeys: CodingKey {
+        case connected, torrents, stats
+    }
+
+    private let connected: Bool
+    private let torrents: [String: Torrent]?
+    private let stats: Stats?
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        connected = try values.decode(Bool.self, forKey: .connected)
+        torrents = connected ? try values.decode([String: Torrent].self, forKey: .torrents) : nil
+        stats = connected ? try values.decodeIfPresent(Stats.self, forKey: .stats) : nil
+    }
+
+    func snapshot() throws -> TorrentSnapshot {
+        guard connected, let torrents else { throw DelugeError.daemonUnavailable }
+        let statuses = try torrents.sorted { $0.key < $1.key }.map { id, torrent in
+            guard !id.isEmpty, (0...100).contains(torrent.progress) else {
+                throw DelugeError.unexpectedResponse
+            }
+            return TorrentStatus(
+                id: id, name: torrent.name, state: torrent.state, progress: torrent.progress,
+                downloadRate: torrent.downloadRate, uploadRate: torrent.uploadRate,
+                eta: torrent.eta.flatMap { $0 > 0 ? $0 : nil }
+            )
+        }
+        return TorrentSnapshot(torrents: statuses, downloadRate: stats?.downloadRate, uploadRate: stats?.uploadRate)
+    }
+}
