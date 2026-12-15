@@ -1,0 +1,306 @@
+import Foundation
+import Observation
+
+enum InspectorLoadState: Equatable {
+    case idle, loading, loaded, failed(String), unsupported(String)
+}
+
+@MainActor
+@Observable
+final class TorrentInspectorModel {
+    typealias Read = (String, URL, TorrentDetailRead) async throws -> TorrentJSON
+
+    private enum ReadError: Error {
+        case removed, malformed
+    }
+
+    let hash: String
+    let endpoint: URL
+    private let row: TorrentStatus
+    private let readTorrent: Read
+    private let matchesConnection: () -> Bool
+
+    private var raw: [String: TorrentJSON] = [:]
+    private var loadStates: [InspectorSection: InspectorLoadState] = [:]
+    private var loadedSections: Set<InspectorSection> = []
+    private var activeSection: InspectorSection?
+    private var pending: [InspectorSection] = []
+    private var task: Task<Void, Never>?
+    private var suspended = false
+
+    private(set) var isRemoved = false
+    private(set) var files: [InspectorFile] = []
+    private(set) var trackers: [InspectorTracker] = []
+    private(set) var peers: [InspectorPeer] = []
+    private(set) var pieces: [Int]?
+    private(set) var additional: [String: TorrentJSON]?
+    private(set) var magnet: String?
+
+    convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore) {
+        let revision = store.profileRevision
+        self.init(row: row, endpoint: endpoint, read: { id, endpoint, read in
+            try await store.inspectTorrent(id: id, endpoint: endpoint, read: read)
+        }, matchesConnection: {
+            store.savedEndpoint?.baseURL == endpoint && store.profileRevision == revision
+        })
+    }
+
+    init(row: TorrentStatus, endpoint: URL, read: @escaping Read, matchesConnection: @escaping () -> Bool = { true }) {
+        self.row = row
+        hash = row.id
+        self.endpoint = endpoint
+        readTorrent = read
+        self.matchesConnection = matchesConnection
+    }
+
+    var name: String {
+        raw["name"]?.inspectorText ?? TorrentJSON.string(row.name).inspectorText ?? hash
+    }
+
+    var state: String {
+        if !hasLoaded(.overview) { return row.state }
+        return raw["state"]?.inspectorText ?? InspectorFormat.unavailable
+    }
+
+    var progress: Double? {
+        guard let value = raw["progress"]?.inspectorNumber, (0...100).contains(value) else { return nil }
+        return value
+    }
+
+    var summary: [InspectorField] {
+        TorrentInspectorContent.summary.compactMap { field in
+            if field.key == "message", raw[field.key]?.inspectorText == nil { return nil }
+            return field.row(in: raw, metadata: metadata)
+        }
+    }
+
+    private var metadata: InspectorMetadata { InspectorMetadata(raw) }
+    var isWaitingForMetadata: Bool { metadata == .waiting }
+
+    var pieceMessage: String {
+        if pieces == nil, raw["is_seed"]?.inspectorBool == true { return "Piece map unavailable while seeding" }
+        if isWaitingForMetadata { return InspectorFormat.waitingForMetadata }
+        return pieces == nil ? InspectorFormat.unavailable : "No piece states reported"
+    }
+
+    func rows(_ section: InspectorSection) -> [InspectorField] {
+        TorrentInspectorContent.fields(for: section).map { $0.row(in: raw, metadata: metadata) }
+    }
+
+    func loadState(_ section: InspectorSection) -> InspectorLoadState { loadStates[section] ?? .idle }
+
+    func hasLoaded(_ section: InspectorSection) -> Bool { loadedSections.contains(section) }
+
+    func discover(_ section: InspectorSection) {
+        guard loadState(section) == .idle else { return }
+        refresh(section)
+    }
+
+    func refresh(_ section: InspectorSection) {
+        guard !isRemoved, matchesConnection(), activeSection != section, !pending.contains(section) else { return }
+        pending.append(section)
+        loadStates[section] = .loading
+        startReading()
+    }
+
+    func resume() {
+        suspended = false
+        refresh(.overview)
+        startReading()
+    }
+
+    func suspend() {
+        suspended = true
+        task?.cancel()
+        task = nil
+        if let activeSection { pending.insert(activeSection, at: 0) }
+        activeSection = nil
+        // Additional Fields is a single opt-in read. An interrupted read can be started again explicitly.
+        if let index = pending.firstIndex(of: .additional) {
+            pending.remove(at: index)
+            loadStates[.additional] = hasLoaded(.additional) ? .loaded : .idle
+        }
+    }
+
+    private func startReading() {
+        guard task == nil, !suspended, !pending.isEmpty, matchesConnection() else { return }
+        task = Task { [weak self] in
+            await self?.drain()
+        }
+    }
+
+    private func drain() async {
+        defer {
+            if !Task.isCancelled {
+                activeSection = nil
+                task = nil
+            }
+        }
+        while !pending.isEmpty, !Task.isCancelled, matchesConnection() {
+            let section = pending.removeFirst()
+            activeSection = section
+            do {
+                try await load(section)
+                try checkCurrent()
+                loadedSections.insert(section)
+                loadStates[section] = .loaded
+            } catch is CancellationError {
+                return
+            } catch ReadError.removed {
+                guard !Task.isCancelled, matchesConnection() else { return }
+                isRemoved = true
+                pending.removeAll()
+                return
+            } catch DelugeError.methodUnavailable {
+                guard !Task.isCancelled, matchesConnection() else { return }
+                let message = section == .metadata ? "Magnet link unavailable" : "This section is unsupported by the server."
+                loadStates[section] = .unsupported(message)
+            } catch DelugeError.responseTooLarge {
+                guard !Task.isCancelled, matchesConnection() else { return }
+                loadStates[section] = .failed("Additional Fields exceeded the 32 MiB response limit.")
+            } catch {
+                guard !Task.isCancelled, matchesConnection() else { return }
+                loadStates[section] = .failed(ConnectionStore.message(for: error))
+            }
+            activeSection = nil
+        }
+    }
+
+    private func load(_ section: InspectorSection) async throws {
+        switch section {
+        case .overview, .storage, .options:
+            let keys = TorrentInspectorContent.overviewKeys
+            replaceScalars(in: keys, with: try await status(keys))
+        case .files:
+            try await loadFiles()
+        case .trackers:
+            let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.trackers)
+            let values = try await status(keys + ["trackers"])
+            guard let trackers = InspectorTracker.list(values["trackers"], current: values["tracker"]?.inspectorText)
+            else { throw ReadError.malformed }
+            replaceScalars(in: keys, with: values)
+            self.trackers = trackers
+        case .peers:
+            let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.peers)
+            let values = try await status(keys + ["peers"])
+            guard let peers = InspectorPeer.list(values["peers"]) else { throw ReadError.malformed }
+            replaceScalars(in: keys, with: values)
+            self.peers = peers
+        case .metadata:
+            let value: TorrentJSON
+            do {
+                value = try await read(.magnet)
+            } catch DelugeError.unexpectedResponse {
+                try await verifyMembership()
+                throw ReadError.malformed
+            }
+            switch value {
+            case .string:
+                guard let uri = value.inspectorText else {
+                    magnet = nil
+                    return
+                }
+                guard uri.lowercased().hasPrefix("magnet:") else { throw ReadError.malformed }
+                magnet = uri
+            case .null:
+                magnet = nil
+            default:
+                throw ReadError.malformed
+            }
+        case .pieces:
+            let keys = ["hash", "is_seed"] + InspectorMetadata.keys
+            let values = try await status(keys + ["pieces"])
+            switch values["pieces"] {
+            case .array(let entries):
+                let codes = entries.compactMap { $0.inspectorInteger.flatMap(Int.init(exactly:)) }
+                guard codes.count == entries.count else { throw ReadError.malformed }
+                pieces = codes
+            case .null, nil:
+                pieces = nil
+            default:
+                throw ReadError.malformed
+            }
+            replaceScalars(in: keys, with: values)
+        case .additional:
+            additional = TorrentInspectorContent.additionalFields(in: try await status([]))
+        }
+    }
+
+    private func loadFiles() async throws {
+        let tree: [InspectorFile]?
+        let webResult: TorrentJSON?
+        do {
+            webResult = try await read(.fileTree)
+        } catch DelugeError.methodUnavailable {
+            webResult = nil
+        } catch DelugeError.unexpectedResponse {
+            webResult = nil
+        }
+        let metadataKeys = ["hash"] + InspectorMetadata.keys
+        if let webResult, InspectorFile.webTree(webResult, originals: [:]) != nil {
+            let values = try await status(metadataKeys + ["orig_files"])
+            let originals = InspectorFile.originalPaths(values["orig_files"])
+            tree = InspectorFile.webTree(webResult, originals: originals)
+            if let tree, !tree.isEmpty || values["num_files"]?.inspectorNonnegativeInteger ?? 0 == 0 {
+                files = tree
+                replaceScalars(in: metadataKeys, with: values)
+                return
+            }
+        }
+        let values = try await status(metadataKeys + ["files", "file_progress", "file_priorities", "orig_files"])
+        guard let fallback = InspectorFile.coreTree(values) else { throw ReadError.malformed }
+        files = fallback
+        replaceScalars(in: metadataKeys, with: values)
+    }
+
+    private func replaceScalars(in keys: [String], with values: [String: TorrentJSON]) {
+        for key in keys { raw[key] = values[key] }
+    }
+
+    private func status(_ keys: [String]) async throws -> [String: TorrentJSON] {
+        let value: TorrentJSON
+        do {
+            value = try await read(.status(keys: keys))
+        } catch DelugeError.unexpectedResponse {
+            try await verifyMembership()
+            throw ReadError.malformed
+        }
+        guard let object = value.inspectorObject else { throw ReadError.malformed }
+        if object.isEmpty {
+            try await verifyMembership()
+            throw ReadError.malformed
+        }
+        if let returnedHash = object["hash"]?.inspectorText, returnedHash.caseInsensitiveCompare(hash) != .orderedSame {
+            throw ReadError.malformed
+        }
+        return object
+    }
+
+    private func verifyMembership() async throws {
+        let membership = try await read(.membership)
+        guard let entries = membership.inspectorArray else { throw ReadError.malformed }
+        let ids = entries.compactMap(\.inspectorText)
+        guard ids.count == entries.count else { throw ReadError.malformed }
+        guard ids.contains(where: { $0.caseInsensitiveCompare(hash) == .orderedSame }) else { throw ReadError.removed }
+    }
+
+    private func read(_ request: TorrentDetailRead) async throws -> TorrentJSON {
+        // The canceled queue read can hold the store's gate until the request timeout and cleanup.
+        let deadline = ContinuousClock().now + .seconds(13)
+        while true {
+            try checkCurrent()
+            do {
+                let result = try await readTorrent(hash, endpoint, request)
+                try checkCurrent()
+                return result
+            } catch ConnectionStore.StoreError.busy where ContinuousClock().now < deadline {
+                try await Task.sleep(for: .milliseconds(150))
+            }
+        }
+    }
+
+    private func checkCurrent() throws {
+        try Task.checkCancellation()
+        guard matchesConnection() else { throw CancellationError() }
+    }
+}
