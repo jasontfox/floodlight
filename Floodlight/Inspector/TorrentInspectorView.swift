@@ -157,12 +157,16 @@ struct TorrentInspectorView: View {
 
     private func tabsFit(width: CGFloat) -> Bool {
         guard !typeSize.isAccessibilitySize else { return false }
-        let font = UIFont.systemFont(ofSize: tabFontSize, weight: .semibold)
         let labelsWidth = Category.allCases.reduce(CGFloat.zero) { width, category in
-            let titleWidth = (category.title as NSString).size(withAttributes: [.font: font]).width
-            return width + max(44, ceil(titleWidth) + 16)
+            width + tabMinimumWidth(category)
         }
         return labelsWidth + 16 <= width
+    }
+
+    private func tabMinimumWidth(_ category: Category) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: tabFontSize, weight: .semibold)
+        let titleWidth = (category.title as NSString).size(withAttributes: [.font: font]).width
+        return max(44, ceil(titleWidth) + 16)
     }
 
     private var tabs: some View {
@@ -201,7 +205,7 @@ struct TorrentInspectorView: View {
                 .font(.system(size: tabFontSize, weight: .semibold))
                 .fixedSize()
                 .padding(.horizontal, 8)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                .frame(minWidth: tabMinimumWidth(category), maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? palette.primaryText : palette.secondaryText)
                 .background(selected ? palette.surface : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect(cornerRadius: 8))
