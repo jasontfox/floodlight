@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Synchronization
 import XCTest
@@ -233,6 +234,117 @@ final class DelugeClientTests: XCTestCase {
         }
     }
 
+    func testRemovalSendsExactIDAndBoolean() async throws {
+        for (choice, deleteData) in [(TorrentRemovalChoice.keepData, false), (.deleteData, true)] {
+            let (client, script) = try mock(connected + [
+                emptyQueue, removalPreflight,
+                .init("core.remove_torrent", params: ["selected", deleteData], result: true)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.removeTorrent(choice, id: "selected")
+            XCTAssertEqual(outcome, .acknowledged)
+            script.assertFinished()
+        }
+    }
+
+    func testRemovalDoesNotSendAfterInvalidIdentity() async throws {
+        let invalid: [Any] = [[:], ["hash": "other"], ["hash": "SELECTED"], ["hash": 42], NSNull()]
+        for result in invalid {
+            let (client, script) = try mock(connected + [
+                emptyQueue,
+                .init("core.get_torrent_status", params: ["selected", ["hash"]], result: result)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.removeTorrent(.keepData, id: "selected")
+            guard case .unsent = outcome else {
+                XCTFail("Expected unsent for \(result), got \(outcome)")
+                continue
+            }
+            script.assertFinished()
+        }
+
+        let (client, script) = try mock(connected + [emptyQueue])
+        _ = try await client.connect(password: "test-password")
+        let outcome = try await client.removeTorrent(.deleteData, id: "")
+        guard case .unsent = outcome else { return XCTFail("Expected unsent for empty ID") }
+        script.assertFinished()
+    }
+
+    @MainActor
+    func testRemovalChecksScopeAgainBeforeDispatch() async throws {
+        struct ChangedScope: Error {}
+        let (client, script) = try mock(connected + [emptyQueue, removalPreflight])
+        _ = try await client.connect(password: "test-password")
+        var checks = 0
+        do {
+            _ = try await client.removeTorrent(.deleteData, id: "selected") {
+                checks += 1
+                if checks == 2 { throw ChangedScope() }
+            }
+            XCTFail("Expected the changed scope to prevent dispatch")
+        } catch is ChangedScope {
+            XCTAssertEqual(checks, 2)
+        }
+        script.assertFinished()
+    }
+
+    func testRemovalRejectionsAndAuthenticationRecoveryNeverReplay() async throws {
+        for code in [nil, 1, 2] as [Int?] {
+            let attempt: RPCStep
+            if let code {
+                attempt = .init("core.remove_torrent", params: ["selected", true], errorCode: code)
+            } else {
+                attempt = .init("core.remove_torrent", params: ["selected", true], result: false)
+            }
+            let readSteps = code == 1 ? connected + [emptyQueue] : [emptyQueue]
+            let (client, script) = try mock(connected + [emptyQueue, removalPreflight, attempt] + readSteps)
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.removeTorrent(.deleteData, id: "selected")
+            guard case .rejected = outcome else {
+                XCTFail("Expected rejection for code \(String(describing: code)), got \(outcome)")
+                continue
+            }
+            if code == 1 {
+                await expect(.sessionExpired) { try await client.snapshot() }
+                _ = try await client.connect(password: "test-password")
+            } else {
+                _ = try await client.snapshot()
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testRemovalLeavesAmbiguousRepliesUnconfirmedWithoutReplay() async throws {
+        let null = NSNull()
+        let replies: [RPCStep.Reply] = [
+            .fields(["result": null, "error": ["code": 3]]),
+            .fields(["result": null, "error": ["code": "2"]]),
+            .fields(["result": true, "error": ["code": 2]]),
+            .fields(["id": -1, "result": true, "error": null]),
+            .fields(["error": null]),
+            .fields(["result": null, "error": null]),
+            .fields(["result": 1, "error": null]),
+            .fields(["result": "true", "error": null]),
+            .malformed, .httpFailure, .lostReply
+        ]
+        for reply in replies {
+            let (client, script) = try mock(connected + [
+                emptyQueue, removalPreflight,
+                .init("core.remove_torrent", params: ["selected", false], reply: reply),
+                emptyQueue
+            ])
+            _ = try await client.connect(password: "test-password")
+            let outcome = try await client.removeTorrent(.keepData, id: "selected")
+            XCTAssertEqual(outcome, .unconfirmed, "Reply: \(reply)")
+            _ = try await client.snapshot()
+            script.assertFinished()
+        }
+    }
+
+    private var removalPreflight: RPCStep {
+        .init("core.get_torrent_status", params: ["selected", ["hash"]], result: ["hash": "selected"])
+    }
+
     private var emptyQueue: RPCStep {
         .init("web.update_ui", result: ["connected": true, "stats": [:], "torrents": [:]])
     }
@@ -339,6 +451,10 @@ private final class RPCScript: Sendable {
             XCTAssertEqual(payload["method"] as? String, step.method)
             if let params = step.params {
                 XCTAssertEqual(payload["params"] as? NSArray, params as NSArray)
+                if step.method == "core.remove_torrent" {
+                    let wireFlag = try XCTUnwrap((payload["params"] as? [Any])?.last as? NSNumber)
+                    XCTAssertEqual(CFGetTypeID(wireFlag), CFBooleanGetTypeID())
+                }
             }
             switch step.reply {
             case .fields(let fields):
