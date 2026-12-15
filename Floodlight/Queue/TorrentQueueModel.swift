@@ -35,6 +35,7 @@ final class TorrentQueueModel {
     private(set) var isRefreshing = false
 
     private(set) var endpoint: DelugeEndpoint?
+    private(set) var profileRevision = 0
     private var endpointRevision = 0
 
     var visibleTorrents: [TorrentStatus] {
@@ -48,9 +49,10 @@ final class TorrentQueueModel {
             }
     }
 
-    func setEndpoint(_ endpoint: DelugeEndpoint?) {
-        guard endpoint != self.endpoint else { return }
+    func setEndpoint(_ endpoint: DelugeEndpoint?, profileRevision: Int = 0) {
+        guard endpoint != self.endpoint || profileRevision != self.profileRevision else { return }
         self.endpoint = endpoint
+        self.profileRevision = profileRevision
         endpointRevision += 1
         snapshot = nil
         lastUpdated = nil
