@@ -1,0 +1,96 @@
+import Foundation
+import XCTest
+@testable import Floodlight
+
+final class TorrentInspectorTests: XCTestCase {
+    func testPendingMetadataAndAdditionalFieldsPreserveRawValues() {
+        let plugin: TorrentJSON = .array([.null, .bool(false), .number(1.25), .object(["note": .string("raw")])])
+        var raw = Dictionary(uniqueKeysWithValues: InspectorMetadata.keys.map { ($0, TorrentJSON.integer(0)) })
+        raw.merge([
+            "private": .bool(false), "shared": .bool(false), "eta": .integer(0), "ratio": .integer(-1),
+            "download_location": .string("/new"), "save_path": .string("/old"), "plugin_data": plugin
+        ]) { _, new in new }
+        XCTAssertEqual(InspectorMetadata(raw), .waiting)
+        let fields = TorrentInspectorContent.metadata.map { $0.row(in: raw, metadata: .waiting) }
+        XCTAssertEqual(fields.first { $0.id == "private" }?.value, "Waiting for metadata")
+        XCTAssertEqual(fields.first { $0.id == "shared" }?.value, "No")
+        XCTAssertEqual(InspectorScalar.Format.eta.render(.integer(0)), "No estimate")
+        XCTAssertEqual(InspectorScalar.Format.ratio.render(.integer(-1)), "∞")
+        let extra = TorrentInspectorContent.additionalFields(in: raw)
+        XCTAssertEqual(extra["plugin_data"], plugin)
+        XCTAssertEqual(extra["save_path"], .string("/old"))
+        XCTAssertNil(extra["download_location"])
+        raw["piece_length"] = nil
+        XCTAssertEqual(InspectorMetadata(raw), .unknown)
+        raw["num_files"] = .integer(1)
+        XCTAssertEqual(InspectorMetadata(raw), .available)
+    }
+
+    @MainActor
+    func testFileFallbackUsesIndexesAndRetainsStaleFilesAfterRefreshFailure() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "http://example.local"))
+        var requests: [TorrentDetailRead] = []
+        let fileStatus: TorrentJSON = .object([
+            "hash": .string("selected"),
+            "files": .array([
+                .object(["index": .integer(1), "path": .string("root/sub/large"), "size": .integer(2048)]),
+                .object(["index": .integer(0), "path": .string("root/sub/zero"), "size": .integer(0)])
+            ]),
+            "file_progress": .array([.integer(1), .number(0.25)]),
+            "file_priorities": .array([.integer(0), .integer(7)]),
+            "orig_files": .array([.object(["index": .integer(1), "path": .string("root/sub/old")])])
+        ])
+        let row = TorrentStatus(id: "selected", name: "Queue name", state: "Paused", progress: 0,
+                                downloadRate: nil, uploadRate: nil, eta: nil)
+        let model = TorrentInspectorModel(row: row, endpoint: endpoint, read: { id, url, request in
+            XCTAssertEqual(id, "selected")
+            XCTAssertEqual(url, endpoint)
+            requests.append(request)
+            switch request {
+            case .fileTree where requests.count == 1:
+                throw DelugeError.methodUnavailable
+            case .fileTree:
+                throw DelugeError.invalidPassword
+            case .status(let keys):
+                XCTAssertEqual(Set(keys), Set(["hash", "files", "file_progress", "file_priorities", "orig_files"] +
+                                              InspectorMetadata.keys))
+                return fileStatus
+            default:
+                XCTFail("Unexpected inspector request")
+                return .null
+            }
+        })
+        XCTAssertEqual(model.name, "Queue name")
+        XCTAssertEqual(model.state, "Paused")
+        XCTAssertEqual(model.loadState(.peers), .idle)
+        model.discover(.files)
+        model.discover(.files)
+        try await waitForFiles(in: model)
+        XCTAssertEqual(model.loadState(.files), .loaded)
+        XCTAssertEqual(requests.count, 2)
+        let directory = try XCTUnwrap(model.files.first?.children?.first)
+        XCTAssertEqual(directory.progress, 25)
+        XCTAssertEqual(InspectorFormat.priority(directory.priority), "Mixed")
+        let file = try XCTUnwrap(directory.children?.first { $0.index == 1 })
+        XCTAssertEqual(file.originalPath, "root/sub/old")
+        XCTAssertEqual(InspectorFormat.bytes(file.size), "2 KiB")
+        XCTAssertEqual(InspectorFormat.priority(file.priority), "High")
+        XCTAssertEqual(file.progress, 25)
+
+        let retained = model.files
+        model.refresh(.files)
+        try await waitForFiles(in: model)
+        guard case .failed = model.loadState(.files) else { return XCTFail("Expected refresh failure") }
+        XCTAssertTrue(model.hasLoaded(.files))
+        XCTAssertEqual(model.files, retained)
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    @MainActor
+    private func waitForFiles(in model: TorrentInspectorModel) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while model.loadState(.files) == .loading && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}

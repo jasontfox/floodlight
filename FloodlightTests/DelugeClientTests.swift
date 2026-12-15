@@ -96,6 +96,43 @@ final class DelugeClientTests: XCTestCase {
         script.assertFinished()
     }
 
+    func testInspectorReadsUseSelectedIDAndKeepQueueKeysCompact() async throws {
+        let queueKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
+        let keys = ["hash", "name"]
+        let (client, script) = try mock(connected + [
+            .init("web.update_ui", params: [queueKeys, [:]],
+                  result: ["connected": true, "stats": [:], "torrents": [:]]),
+            .init("core.get_torrent_status", params: ["selected", keys],
+                  result: ["hash": "selected", "name": "Duplicate"]),
+            .init("web.get_torrent_files", params: ["selected"], result: ["contents": [:]]),
+            .init("core.get_magnet_uri", params: ["selected"], errorCode: 2),
+            .init("core.get_session_state", params: [], result: ["other", "selected"])
+        ])
+        _ = try await client.connect(password: "test-password")
+        let status = try await client.inspectTorrent(id: "selected", read: .status(keys: keys))
+        XCTAssertEqual(status, .object(["hash": .string("selected"), "name": .string("Duplicate")]))
+        let files = try await client.inspectTorrent(id: "selected", read: .fileTree)
+        XCTAssertEqual(files, .object(["contents": .object([:])]))
+        await expect(.methodUnavailable) { try await client.inspectTorrent(id: "selected", read: .magnet) }
+        let membership = try await client.inspectTorrent(id: "selected", read: .membership)
+        XCTAssertEqual(membership, .array([.string("other"), .string("selected")]))
+        script.assertFinished()
+    }
+
+    func testInspectorRejectsOversizedAllFieldsAndStillReadsTargetedStatus() async throws {
+        let (client, script) = try mock(connected + [
+            .init("web.update_ui", result: ["connected": true, "stats": [:], "torrents": [:]]),
+            .init("core.get_torrent_status", params: ["selected", []],
+                  result: ["padding": String(repeating: "x", count: 32 * 1024 * 1024)]),
+            .init("core.get_torrent_status", params: ["selected", ["hash"]], result: ["hash": "selected"])
+        ])
+        _ = try await client.connect(password: "test-password")
+        await expect(.responseTooLarge) { try await client.inspectTorrent(id: "selected", read: .status(keys: [])) }
+        let status = try await client.inspectTorrent(id: "selected", read: .status(keys: ["hash"]))
+        XCTAssertEqual(status, .object(["hash": .string("selected")]))
+        script.assertFinished()
+    }
+
     private var connected: [RPCStep] {
         [
             .init("auth.login", result: true),
@@ -117,8 +154,8 @@ final class DelugeClientTests: XCTestCase {
         return (DelugeClient(endpoint: endpoint, configuration: configuration), script)
     }
 
-    private func expect(_ expected: DelugeError, file: StaticString = #filePath, line: UInt = #line,
-                        _ call: () async throws -> TorrentSnapshot) async {
+    private func expect<Result>(_ expected: DelugeError, file: StaticString = #filePath, line: UInt = #line,
+                        _ call: () async throws -> Result) async {
         do {
             _ = try await call()
             XCTFail("Expected \(expected)", file: file, line: line)
@@ -131,20 +168,20 @@ final class DelugeClientTests: XCTestCase {
 // These immutable fixtures contain only Foundation JSON values.
 private struct RPCStep: @unchecked Sendable {
     let method: String
-    let params: [String]?
+    let params: [Any]?
     let result: Any
     let error: Any
 
-    init(_ method: String, params: [String]? = nil, result: Any) {
+    init(_ method: String, params: [Any]? = nil, result: Any) {
         self.method = method
         self.params = params
         self.result = result
         error = NSNull()
     }
 
-    init(_ method: String, errorCode: Int) {
+    init(_ method: String, params: [Any]? = nil, errorCode: Int) {
         self.method = method
-        params = nil
+        self.params = params
         result = NSNull()
         error = ["code": errorCode, "message": "fixture error"]
     }
@@ -188,7 +225,7 @@ private final class RPCScript: Sendable {
             steps.removeFirst()
             XCTAssertEqual(payload["method"] as? String, step.method)
             if let params = step.params {
-                XCTAssertEqual(payload["params"] as? [String], params)
+                XCTAssertEqual(payload["params"] as? NSArray, params as NSArray)
             }
             return try JSONSerialization.data(withJSONObject: ["id": id, "result": step.result, "error": step.error])
         }
