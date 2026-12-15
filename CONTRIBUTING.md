@@ -4,6 +4,8 @@ Keep Swift code and documentation short, direct, and useful. Prefer platform fea
 
 ## Plan and review
 
+Use the [design reference](DESIGN.md) when a feature adds or changes a screen.
+
 1. Group related work into themes. Research each theme, draft its high-level design and feature sequence, then have it reviewed independently before finalizing it.
 2. For each feature, write and review the design. Once the findings are resolved, write the implementation plan and have it reviewed independently before coding.
 3. Give each reviewer the current document and relevant references without the prior discussion. Resolve findings and repeat reviews as needed before moving forward.

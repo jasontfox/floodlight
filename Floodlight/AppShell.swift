@@ -1,0 +1,169 @@
+import SwiftUI
+
+struct AppShell: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var tab: Screen = .torrents
+    @Binding var appearance: Appearance
+
+    private enum Screen {
+        case torrents
+        case server
+        case settings
+    }
+
+    private var palette: BrandPalette {
+        BrandPalette(scheme: scheme)
+    }
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("Torrents", systemImage: "arrow.down.circle", value: .torrents) {
+                screen("Torrents", id: "torrents-title") {
+                    setupCard {
+                        Button {
+                            tab = .server
+                        } label: {
+                            Text("View Server status")
+                                .font(.body.weight(.semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(palette.actionText)
+                                .background(palette.action, in: .rect(cornerRadius: 10))
+                                .contentShape(.rect(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("server-status-shortcut")
+                    }
+                }
+            }
+
+            Tab("Server", systemImage: "server.rack", value: .server) {
+                screen("Server", id: "server-title") {
+                    setupCard {}
+                }
+            }
+
+            Tab("Settings", systemImage: "gearshape", value: .settings) {
+                screen("Settings", id: "settings-title") {
+                    appearancePicker
+                }
+            }
+        }
+        .tint(palette.accent)
+    }
+
+    private func screen<Content: View>(
+        _ title: LocalizedStringKey,
+        id: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 0) {
+            BrandHeader()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(title)
+                        .font(.title.bold())
+                        .foregroundStyle(palette.primaryText)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(id)
+
+                    content()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+        }
+        .background(palette.background.ignoresSafeArea())
+        .toolbarBackground(palette.surface, for: .tabBar)
+        .toolbarBackgroundVisibility(.visible, for: .tabBar)
+    }
+
+    private func setupCard<Actions: View>(@ViewBuilder actions: () -> Actions) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("No server configured")
+                .font(.headline)
+                .foregroundStyle(palette.primaryText)
+                .accessibilityAddTraits(.isHeader)
+
+            Text("Deluge connection setup arrives in the next release.")
+                .font(.body)
+                .foregroundStyle(palette.secondaryText)
+
+            actions()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface, in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(palette.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var appearancePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Appearance")
+                .font(.headline)
+                .foregroundStyle(palette.primaryText)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 2) {
+                ForEach(Appearance.allCases, id: \.self) { option in
+                    appearanceButton(option)
+                }
+            }
+            .padding(4)
+            .background(palette.surface, in: .rect(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(palette.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Appearance")
+            .accessibilityIdentifier("appearance-picker")
+        }
+    }
+
+    private func appearanceButton(_ option: Appearance) -> some View {
+        let selected = appearance == option
+
+        return Button {
+            appearance = option
+        } label: {
+            HStack {
+                Text(option.title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.body)
+            .foregroundStyle(palette.primaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(selected ? palette.selectedControl : .clear, in: .rect(cornerRadius: 10))
+            .contentShape(.rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("appearance-\(option.rawValue)")
+    }
+}
+
+#Preview("Unconfigured light") {
+    AppShell(appearance: .constant(.system))
+        .preferredColorScheme(.light)
+}
+
+#Preview("Unconfigured dark") {
+    AppShell(appearance: .constant(.system))
+        .preferredColorScheme(.dark)
+}
