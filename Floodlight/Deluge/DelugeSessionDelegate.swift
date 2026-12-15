@@ -63,7 +63,7 @@ final class DelugeSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
             return
         }
 
-        guard chain.count == 1, Self.canAnchor(trust, on: leaf, systemError: trustError) else {
+        guard chain.count == 1, let anchoredTrust = Self.approvedLeafTrust(leaf, systemError: trustError) else {
             reject(.certificateRejected, completionHandler)
             return
         }
@@ -71,10 +71,10 @@ final class DelugeSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
             reject(.certificateApproval(fingerprint: fingerprint), completionHandler)
             return
         }
-        completionHandler(.useCredential, URLCredential(trust: trust))
+        completionHandler(.useCredential, URLCredential(trust: anchoredTrust))
     }
 
-    private static func canAnchor(_ trust: SecTrust, on leaf: SecCertificate, systemError: CFError?) -> Bool {
+    private static func approvedLeafTrust(_ leaf: SecCertificate, systemError: CFError?) -> SecTrust? {
         let now = Date()
         guard let systemError,
               CFErrorGetCode(systemError) == Int(errSecNotTrusted),
@@ -82,12 +82,27 @@ final class DelugeSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
               let issuer = SecCertificateCopyNormalizedIssuerSequence(leaf), subject == issuer,
               let notBefore = SecCertificateCopyNotValidBeforeDate(leaf), (notBefore as Date) <= now,
               let notAfter = SecCertificateCopyNotValidAfterDate(leaf), now <= (notAfter as Date)
-        else { return false }
+        else { return nil }
 
-        // Preserve the TLS hostname and other policies carried by the challenge.
-        return SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess
-            && SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess
-            && SecTrustEvaluateWithError(trust, nil)
+        // The approved fingerprint identifies the leaf at the endpoint in place of its DNS name.
+        if let trust = anchoredTrust(for: leaf, policy: SecPolicyCreateSSL(true, nil)) {
+            return trust
+        }
+
+        // Deluge 2.2.0 generates an extensionless v1 leaf, which Apple SSL policy rejects for missing server EKU.
+        guard DelugeBuiltInCertificate.matches(leaf) else { return nil }
+        return anchoredTrust(for: leaf, policy: SecPolicyCreateBasicX509())
+    }
+
+    private static func anchoredTrust(for leaf: SecCertificate, policy: SecPolicy) -> SecTrust? {
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates(leaf, policy, &trust) == errSecSuccess,
+              let trust,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil)
+        else { return nil }
+        return trust
     }
 
     private func reject(

@@ -42,13 +42,15 @@ struct DelugeEndpoint: Codable, Equatable, Sendable {
         while components.percentEncodedPath.hasSuffix("/") {
             components.percentEncodedPath.removeLast()
         }
-        guard let baseURL = components.url else { throw DelugeError.invalidEndpoint }
+        guard let baseURL = components.url, let networkHost = baseURL.host() else {
+            throw DelugeError.invalidEndpoint
+        }
         components.percentEncodedPath += "/json"
         guard let rpcURL = components.url else { throw DelugeError.invalidEndpoint }
 
         self.baseURL = baseURL
         self.rpcURL = rpcURL
-        self.host = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        self.host = networkHost
         self.port = port
         self.isHTTPS = scheme == "https"
     }
