@@ -35,6 +35,7 @@ struct AppShell: View {
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 screen("Settings", id: "settings-title") {
                     appearancePicker
+                    aboutSection
                 }
             }
         }
@@ -101,6 +102,51 @@ struct AppShell: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Appearance")
             .accessibilityIdentifier("appearance-picker")
+        }
+    }
+
+    private var aboutSection: some View {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("About")
+                .font(.headline)
+                .foregroundStyle(palette.primaryText)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 2) {
+                HStack {
+                    Text("Version")
+                    Spacer()
+                    Text(version ?? "—")
+                        .foregroundStyle(palette.secondaryText)
+                        .accessibilityIdentifier("about-version")
+                }
+                .foregroundStyle(palette.primaryText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+
+                Divider()
+                    .padding(.horizontal, 12)
+
+                Link(destination: URL(string: "https://github.com/jasontfox/floodlight")!) {
+                    Text("GitHub")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("about-github")
+            }
+            .padding(4)
+            .background(palette.surface, in: .rect(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(palette.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
