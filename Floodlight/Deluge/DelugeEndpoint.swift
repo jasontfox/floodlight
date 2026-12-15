@@ -9,6 +9,8 @@ enum DelugeError: Error, Equatable, Sendable {
     case daemonSetup
     case daemonUnavailable
     case unexpectedResponse
+    case methodUnavailable
+    case responseTooLarge
     case certificateApproval(fingerprint: String)
     case certificateRejected
 }
