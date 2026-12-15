@@ -12,9 +12,17 @@
 
 ![Scroll, Tabs, and Overview plus pages in dark appearance](mockups/dark.png)
 
-## Larger text
+## Same peer list in each layout
+
+![The same peer rows in a scrolling section, a tab, and a dedicated screen](mockups/collections.png)
+
+## Larger text in light appearance
 
 ![The same three layouts with larger text and wrapped controls](mockups/large.png)
+
+## Larger text in dark appearance
+
+![The three layouts with larger text and wrapped controls in dark appearance](mockups/large-dark.png)
 
 ## Loading, empty, and connection states
 
