@@ -7,19 +7,20 @@ struct TorrentStorageControls: View {
         let scope: TorrentTransferActions.Scope
     }
 
-    private struct MoveTarget: Identifiable {
-        let target: Target
+    struct MoveTarget: Identifiable {
+        let id: String
+        let name: String
+        let scope: TorrentTransferActions.Scope
         let location: String
-        var id: String { target.id }
     }
 
-    @State private var moveTarget: MoveTarget?
     @State private var recheckTarget: Target?
 
     let model: TorrentInspectorModel
     let actions: TorrentTransferActions
     let scope: TorrentTransferActions.Scope
     let palette: BrandPalette
+    let confirmMove: (MoveTarget) -> Void
 
     private var isCurrent: Bool { actions.matchesCurrentScope(scope) && !model.isRemoved }
     private var canRefresh: Bool {
@@ -57,7 +58,7 @@ struct TorrentStorageControls: View {
             }
             button("Move Download Location", icon: "folder", id: "inspector-storage-move") {
                 guard canSubmit, let location = moveLocation else { return }
-                moveTarget = MoveTarget(target: capture(), location: location)
+                confirmMove(MoveTarget(id: model.hash, name: model.name, scope: scope, location: location))
             }
             .disabled(!canSubmit || moveLocation == nil)
 
@@ -94,15 +95,6 @@ struct TorrentStorageControls: View {
         }
         .font(.subheadline)
         .foregroundStyle(palette.secondaryText)
-        .sheet(item: $moveTarget) { move in
-            MoveSheet(torrent: move.target.name, location: move.location) { destination in
-                guard canSubmit, model.hash == move.target.id,
-                      let current = moveLocation,
-                      TorrentStoragePath.matches(move.location, current),
-                      TorrentStoragePath.canMove(from: current, to: destination) else { return }
-                actions.performStorage(.move(destination: destination), id: move.target.id, expectedScope: move.target.scope)
-            }
-        }
         .alert(
             "Force Recheck \(recheckTarget?.name ?? "")?",
             isPresented: isConfirmingRecheck,
@@ -121,7 +113,6 @@ struct TorrentStorageControls: View {
         }
         .onChange(of: isCurrent) { _, current in
             if !current {
-                moveTarget = nil
                 recheckTarget = nil
             }
         }
@@ -193,7 +184,7 @@ struct TorrentStorageControls: View {
         .accessibilityIdentifier(id)
     }
 
-    private struct MoveSheet: View {
+    struct MoveSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var destination = ""
         @FocusState private var destinationFocused: Bool
@@ -250,6 +241,11 @@ struct TorrentStorageControls: View {
                         .accessibilityIdentifier("inspector-storage-move-confirm")
                     }
                     .padding(16)
+                }
+                .task {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    destinationFocused = true
                 }
                 .navigationTitle("Move Download Location")
                 .navigationBarTitleDisplayMode(.inline)
