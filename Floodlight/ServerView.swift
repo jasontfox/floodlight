@@ -41,9 +41,12 @@ struct ServerView: View {
                 } label: {
                     Text("Save & Test")
                         .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(palette.actionText)
+                        .background(palette.action, in: .rect(cornerRadius: 10))
+                        .contentShape(.rect(cornerRadius: 10))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("server-save-test")
             }
             .textFieldStyle(.roundedBorder)
@@ -126,8 +129,11 @@ struct ServerView: View {
         declineID: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(accept) {
+            Button {
                 Task { await connection.acceptConfirmation() }
+            } label: {
+                Text(accept)
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier(acceptID)
