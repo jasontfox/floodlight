@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 struct TorrentSnapshot: Equatable, Sendable {
@@ -23,7 +24,7 @@ actor DelugeClient {
     private var requestID = 0
     private var closed = false
     private var connecting = false
-    private var authenticated = false
+    private(set) var authenticated = false
 
     init(
         endpoint: DelugeEndpoint,
@@ -101,6 +102,65 @@ actor DelugeClient {
         }
     }
 
+    func submitTransfer(
+        _ command: TorrentTransferCommand, id: String,
+        checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentTransferOutcome {
+        try Task.checkCancellation()
+        guard !id.isEmpty else { return .unsent("The torrent ID is missing.") }
+        guard !closed, authenticated, !connecting else {
+            return .unsent("The Deluge Web session expired.")
+        }
+
+        let status: TransferPreflight
+        do {
+            status = try await rpc("core.get_torrent_status", params: [id, ["hash", "state"]])
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            switch error {
+            case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
+                 DelugeError.certificateApproval, DelugeError.certificateRejected:
+                authenticated = false
+            default:
+                break
+            }
+            return .unsent("Floodlight could not verify the torrent’s current state.")
+        }
+        guard status.hash.caseInsensitiveCompare(id) == .orderedSame else {
+            return .unsent("Deluge returned a different torrent.")
+        }
+        guard TorrentTransferCommand.available(for: status.state) == command else {
+            return .unsent("The torrent’s state changed.")
+        }
+
+        try await checkScope()
+        try Task.checkCancellation()
+        guard !closed, authenticated else { return .unsent("The Deluge Web session expired.") }
+        guard let (request, requestID) = try? makeRequest(command.method, params: [id]) else {
+            return .unsent("Floodlight could not prepare the transfer request.")
+        }
+
+        let response = try? await session.data(for: request)
+        if delegate.certificateFailure != nil { authenticated = false }
+        guard let (data, response) = response,
+              !closed, !Task.isCancelled, authenticated, isExpectedResponse(response),
+              let reply = TransferReply(data: data), reply.id == requestID
+        else { return .unconfirmed }
+
+        switch reply.errorCode {
+        case nil:
+            return .acknowledged
+        case 1:
+            authenticated = false
+            return .rejected("The Deluge Web session expired.")
+        case 2:
+            return .rejected("This transfer command is unavailable on the Deluge Web server.")
+        default:
+            return .unconfirmed
+        }
+    }
+
     private func readTorrent(id: String, read: TorrentDetailRead) async throws -> TorrentJSON {
         switch read {
         case .status(let keys):
@@ -133,14 +193,7 @@ actor DelugeClient {
         _ method: String, params: [Any] = [], rpcFailure: DelugeError = .unexpectedResponse,
         isInspectorRead: Bool = false, maximumResponseBytes: Int? = nil
     ) async throws -> Result {
-        guard !closed else { throw CancellationError() }
-        if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
-        requestID += 1
-        let id = requestID
-        var request = URLRequest(url: endpoint.rpcURL)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params, "id": id])
+        let (request, id) = try makeRequest(method, params: params)
 
         let data: Data
         let response: URLResponse
@@ -154,9 +207,7 @@ actor DelugeClient {
 
         guard !closed, !Task.isCancelled else { throw CancellationError() }
         if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
-        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
-              response.url == endpoint.rpcURL
-        else { throw DelugeError.unexpectedResponse }
+        guard isExpectedResponse(response) else { throw DelugeError.unexpectedResponse }
         if let maximumResponseBytes, data.count > maximumResponseBytes {
             throw DelugeError.responseTooLarge
         }
@@ -181,6 +232,23 @@ actor DelugeClient {
             throw DelugeError.unexpectedResponse
         }
         return result.result
+    }
+
+    private func makeRequest(_ method: String, params: [Any]) throws -> (URLRequest, Int) {
+        guard !closed else { throw CancellationError() }
+        if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
+        requestID += 1
+        let id = requestID
+        var request = URLRequest(url: endpoint.rpcURL)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["method": method, "params": params, "id": id])
+        return (request, id)
+    }
+
+    private func isExpectedResponse(_ response: URLResponse) -> Bool {
+        guard let response = response as? HTTPURLResponse else { return false }
+        return (200..<300).contains(response.statusCode) && response.url == endpoint.rpcURL
     }
 
     private func transportError(_ error: Error) async -> DelugeError {
@@ -209,6 +277,43 @@ private struct RPCEnvelope: Decodable {
 
     let id: Int
     let error: RPCError?
+}
+
+private struct TransferPreflight: Decodable {
+    let hash: String
+    let state: String
+}
+
+private struct TransferReply {
+    let id: Int
+    let errorCode: Int?
+
+    init?(data: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = Self.integer(object["id"]), object["result"] is NSNull
+        else { return nil }
+
+        self.id = id
+        switch object["error"] {
+        case nil, is NSNull:
+            errorCode = nil
+        case let error as [String: Any]:
+            guard let code = Self.integer(error["code"]) else { return nil }
+            errorCode = code
+        default:
+            return nil
+        }
+    }
+
+    private static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            return nil
+        }
+        switch String(cString: number.objCType) {
+        case "d", "f": return nil
+        default: return Int(number.stringValue)
+        }
+    }
 }
 
 private struct RPCResult<Value: Decodable>: Decodable {

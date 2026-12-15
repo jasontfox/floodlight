@@ -3,9 +3,10 @@ import SwiftUI
 struct TorrentQueueView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = TorrentQueueModel()
 
     let connection: ConnectionStore
+    let model: TorrentQueueModel
+    let transfers: TorrentTransferActions
     let isVisible: Bool
     let openServer: () -> Void
     let openTorrent: (TorrentStatus) -> Void
@@ -15,6 +16,7 @@ struct TorrentQueueView: View {
         let profileRevision: Int
         let isVisible: Bool
         let scenePhase: ScenePhase
+        let isTransferRunning: Bool
     }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
@@ -24,7 +26,8 @@ struct TorrentQueueView: View {
             endpoint: connection.savedEndpoint,
             profileRevision: connection.profileRevision,
             isVisible: isVisible,
-            scenePhase: scenePhase
+            scenePhase: scenePhase,
+            isTransferRunning: transfers.isRunning
         )
 
         ScrollView {
@@ -79,11 +82,12 @@ struct TorrentQueueView: View {
     }
 
     private func poll(_ context: PollingContext) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, context.profileRevision == connection.profileRevision else { return }
         model.setEndpoint(context.endpoint, profileRevision: context.profileRevision)
-        guard context.endpoint != nil, context.isVisible, context.scenePhase == .active else { return }
+        guard context.endpoint != nil, context.isVisible, context.scenePhase == .active,
+              !context.isTransferRunning else { return }
 
-        while !Task.isCancelled {
+        while !Task.isCancelled, !transfers.isRunning, context.profileRevision == connection.profileRevision {
             let completed = await model.refresh { try await connection.snapshot() }
             if completed, model.problem?.requiresServer == true { return }
             do {
@@ -214,21 +218,51 @@ struct TorrentQueueView: View {
                             .frame(height: 1)
                             .accessibilityHidden(true)
                     }
-                    Button {
-                        openTorrent(torrent)
-                    } label: {
-                        TorrentQueueRow(torrent: torrent, palette: palette)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("queue-row-\(torrent.id)")
+                    torrentRow(torrent)
                 }
             }
             .background(palette.surface, in: .rect(cornerRadius: 14))
             .overlay { cardBorder }
         }
+    }
+
+    @ViewBuilder
+    private func torrentRow(_ torrent: TorrentStatus) -> some View {
+        let scope = model.endpoint.map {
+            TorrentTransferActions.Scope(endpoint: $0.baseURL, profileRevision: model.profileRevision)
+        }
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    openTorrent(torrent)
+                } label: {
+                    TorrentQueueRow(torrent: torrent, palette: palette)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("queue-row-\(torrent.id)")
+
+                if let scope {
+                    transferControls(torrent, scope: scope)
+                }
+            }
+
+            if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
+                transferControls(torrent, scope: scope).feedback
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private func transferControls(_ torrent: TorrentStatus, scope: TorrentTransferActions.Scope) -> TorrentTransferControls {
+        TorrentTransferControls(
+            actions: transfers, id: torrent.id, name: torrent.name, state: torrent.state,
+            scope: scope, palette: palette, isQueue: true
+        )
     }
 
     private func statusCard<Details: View>(

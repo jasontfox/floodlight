@@ -171,22 +171,71 @@ final class ConnectionStore {
         let revision = profileRevision
 
         return try await recordRead(isInspector: true) {
-            if client == nil {
-                let reopened = DelugeClient(endpoint: saved.endpoint, approvedFingerprint: saved.fingerprint)
-                do {
-                    try await reopened.connectForInspection(password: saved.password)
-                    try Task.checkCancellation()
-                    client = reopened
-                } catch {
-                    await reopened.close()
-                    throw error
-                }
-            }
-            guard let client else { throw StoreError.noConnection }
+            let client = try await clientForInspection(saved)
             let value = try await client.inspectTorrent(id: id, read: read)
             guard profileRevision == revision, savedEndpoint?.baseURL == endpoint else { throw CancellationError() }
             return value
         }
+    }
+
+    func submitTransfer(
+        _ command: TorrentTransferCommand, id: String, endpoint: URL, profileRevision: Int
+    ) async throws -> TorrentTransferOutcome {
+        guard !isWorking, confirmation == nil else { throw StoreError.busy }
+        try Task.checkCancellation()
+        if needsKeychainRead {
+            do {
+                try loadSavedConnection(publishStatus: false)
+            } catch {
+                return .unsent(Self.message(for: error))
+            }
+        }
+        guard let saved, saved.endpoint.baseURL == endpoint, self.profileRevision == profileRevision else {
+            throw CancellationError()
+        }
+
+        isWorking = true
+        defer { isWorking = false }
+        guard !id.isEmpty else { return .unsent("The torrent ID is missing.") }
+
+        let client: DelugeClient
+        do {
+            client = try await clientForInspection(saved)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return .unsent(Self.message(for: error, pinned: saved.fingerprint != nil))
+        }
+
+        let outcome = try await client.submitTransfer(command, id: id) {
+            guard self.profileRevision == profileRevision, self.savedEndpoint?.baseURL == endpoint else {
+                throw CancellationError()
+            }
+        }
+        if !(await client.authenticated) {
+            await discardClient()
+        }
+        return outcome
+    }
+
+    private func clientForInspection(_ saved: SavedConnection) async throws -> DelugeClient {
+        if let client { return client }
+        let reopened = DelugeClient(endpoint: saved.endpoint, approvedFingerprint: saved.fingerprint)
+        do {
+            try await reopened.connectForInspection(password: saved.password)
+            try Task.checkCancellation()
+            client = reopened
+            return reopened
+        } catch {
+            await reopened.close()
+            throw error
+        }
+    }
+
+    private func discardClient() async {
+        let previous = client
+        client = nil
+        await previous?.close()
     }
 
     private func recordRead<Value>(isInspector: Bool = false, load: () async throws -> Value) async throws -> Value {
@@ -212,9 +261,7 @@ final class ConnectionStore {
                 throw error
             case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
                  DelugeError.certificateApproval, DelugeError.certificateRejected:
-                let previous = client
-                client = nil
-                await previous?.close()
+                await discardClient()
             default:
                 break
             }

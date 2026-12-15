@@ -11,6 +11,9 @@ struct TorrentInspectorView: View {
     @State private var expandedCategory: Category? = .overview
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
+    let transfers: TorrentTransferActions
+    let scope: TorrentTransferActions.Scope
+    let initialTransferObservation: TorrentTransferActions.TransferObservation?
     let isVisible: Bool
     let didClose: () -> Void
 
@@ -42,16 +45,25 @@ struct TorrentInspectorView: View {
         connection: ConnectionStore,
         torrent: TorrentStatus,
         endpoint: URL,
+        profileRevision: Int,
+        transfers: TorrentTransferActions,
+        initialTransferObservation: TorrentTransferActions.TransferObservation?,
         isVisible: Bool,
         didClose: @escaping () -> Void
     ) {
-        _model = State(initialValue: TorrentInspectorModel(row: torrent, endpoint: endpoint, store: connection))
+        _model = State(initialValue: TorrentInspectorModel(
+            row: torrent, endpoint: endpoint, store: connection, profileRevision: profileRevision
+        ))
+        self.transfers = transfers
+        scope = TorrentTransferActions.Scope(endpoint: endpoint, profileRevision: profileRevision)
+        self.initialTransferObservation = initialTransferObservation
         self.isVisible = isVisible
         self.didClose = didClose
     }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var active: Bool { isVisible && scenePhase == .active }
+    private var readsActive: Bool { active && !transfers.isRunning }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,7 +97,11 @@ struct TorrentInspectorView: View {
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
-        .onChange(of: active, initial: true) { _, isActive in
+        .onChange(of: transfers.observation(for: model.hash), initial: true) { _, observation in
+            guard let observation, observation != initialTransferObservation else { return }
+            model.applyTransferObservation(observation.torrent)
+        }
+        .onChange(of: readsActive, initial: true) { _, isActive in
             if isActive {
                 model.resume()
             } else {
@@ -142,9 +158,16 @@ struct TorrentInspectorView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let controls = TorrentTransferControls(
+            actions: transfers, id: model.hash, name: model.name, state: model.state,
+            scope: scope, palette: palette, isQueue: false
+        )
+
+        return VStack(alignment: .leading, spacing: 12) {
             heading
             TorrentInspectorSummary(model: model, palette: palette)
+            controls
+            controls.feedback
             if selectedCategory != .overview, case .failed = model.loadState(.overview) {
                 Text(model.hasLoaded(.overview) ? "Transfer summary is out of date" : "Could not load transfer summary")
                     .font(.subheadline)
