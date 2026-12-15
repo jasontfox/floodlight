@@ -37,9 +37,18 @@ final class TorrentQueueModel {
     private(set) var endpoint: DelugeEndpoint?
     private(set) var profileRevision = 0
     private var refreshRevision = 0
+    private var removalRows: [String: TorrentStatus] = [:]
+
+    // Keep a route back to Details for an unresolved removal when another read loses the row.
+    var torrents: [TorrentStatus] {
+        let loaded = snapshot?.torrents ?? []
+        guard !removalRows.isEmpty else { return loaded }
+        let loadedIDs = Set(loaded.map(\.id))
+        return loaded + removalRows.values.filter { !loadedIDs.contains($0.id) }
+    }
 
     var visibleTorrents: [TorrentStatus] {
-        (snapshot?.torrents ?? [])
+        torrents
             .filter { filter == .all || $0.state.caseInsensitiveCompare(filter.rawValue) == .orderedSame }
             .sorted { first, second in
                 let order = first.name.compare(
@@ -54,6 +63,7 @@ final class TorrentQueueModel {
         self.endpoint = endpoint
         self.profileRevision = profileRevision
         invalidateRefresh()
+        removalRows.removeAll()
         snapshot = nil
         lastUpdated = nil
         problem = nil
@@ -67,8 +77,19 @@ final class TorrentQueueModel {
         endpoint?.baseURL == scope.endpoint && profileRevision == scope.profileRevision
     }
 
-    func applyTransferSnapshot(_ snapshot: TorrentSnapshot, scope: TorrentTransferActions.Scope) -> Bool {
+    func retainRemovalRow(id: String) {
+        removalRows[id] = snapshot?.torrents.first { $0.id == id }
+    }
+
+    func applyTransferSnapshot(
+        _ snapshot: TorrentSnapshot,
+        scope: TorrentTransferActions.Scope,
+        resolvingRemovalID: String? = nil
+    ) -> Bool {
         guard !Task.isCancelled, matches(scope) else { return false }
+        if let resolvingRemovalID {
+            removalRows[resolvingRemovalID] = nil
+        }
         invalidateRefresh()
         apply(snapshot)
         return true
