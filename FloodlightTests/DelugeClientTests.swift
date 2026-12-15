@@ -128,7 +128,8 @@ final class DelugeClientTests: XCTestCase {
     }
 }
 
-private struct RPCStep {
+// These immutable fixtures contain only Foundation JSON values.
+private struct RPCStep: @unchecked Sendable {
     let method: String
     let params: [String]?
     let result: Any
@@ -153,7 +154,7 @@ private struct RPCStep {
 private final class RPCScript: Sendable {
     private let steps: Mutex<[RPCStep]>
 
-    init(_ steps: sending [RPCStep]) {
+    init(_ steps: [RPCStep]) {
         self.steps = Mutex(steps)
     }
 
