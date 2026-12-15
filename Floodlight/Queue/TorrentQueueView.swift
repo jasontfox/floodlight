@@ -4,6 +4,7 @@ struct TorrentQueueView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = TorrentQueueModel()
+    @State private var displayedEndpoint: DelugeEndpoint?
 
     let connection: ConnectionStore
     let isVisible: Bool
@@ -36,7 +37,7 @@ struct TorrentQueueView: View {
                         Text(connection.result ?? "Connect to Deluge Web to set up your server.")
                         serverButton("Set Up Server")
                     }
-                } else if let snapshot = model.snapshot {
+                } else if displayedEndpoint == context.endpoint, let snapshot = model.snapshot {
                     summary(snapshot)
                     filterControls
 
@@ -53,7 +54,7 @@ struct TorrentQueueView: View {
                     }
 
                     torrentList
-                } else if let problem = model.problem {
+                } else if displayedEndpoint == context.endpoint, let problem = model.problem {
                     statusCard("Could not load torrents", id: "queue-error") {
                         problemDetails(problem)
                         serverButton("Open Server")
@@ -78,6 +79,7 @@ struct TorrentQueueView: View {
     private func poll(_ context: PollingContext) async {
         guard !Task.isCancelled else { return }
         model.setEndpoint(context.endpoint)
+        displayedEndpoint = context.endpoint
         guard context.endpoint != nil, context.isVisible, context.scenePhase == .active else { return }
 
         while !Task.isCancelled {
