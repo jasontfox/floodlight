@@ -53,8 +53,6 @@ struct TorrentQueueRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("queue-row-\(torrent.id)")
     }
 
     private var stateAndProgress: some View {

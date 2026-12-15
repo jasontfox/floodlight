@@ -44,11 +44,28 @@ actor DelugeClient {
 
     @discardableResult
     func connect(password: String) async throws -> TorrentSnapshot {
+        try await open(password: password) { try await readSnapshot() }
+    }
+
+    func connectForInspection(password: String) async throws {
+        try await open(password: password) {}
+    }
+
+    private func open<Result>(password: String, load: () async throws -> Result) async throws -> Result {
         guard !closed, !connecting else { throw DelugeError.unexpectedResponse }
         connecting = true
         authenticated = false
         defer { connecting = false }
 
+        try await authenticate(password: password)
+        let result = try await load()
+        guard !closed else { throw CancellationError() }
+        try Task.checkCancellation()
+        authenticated = true
+        return result
+    }
+
+    private func authenticate(password: String) async throws {
         if endpoint.isHTTPS {
             let _: Bool = try await rpc("auth.check_session")
         }
@@ -64,14 +81,40 @@ actor DelugeClient {
             let verified: Bool = try await rpc("web.connected")
             guard verified else { throw DelugeError.daemonUnavailable }
         }
-        let snapshot = try await readSnapshot()
-        authenticated = true
-        return snapshot
     }
 
     func snapshot() async throws -> TorrentSnapshot {
         guard !closed, authenticated, !connecting else { throw DelugeError.sessionExpired }
         return try await readSnapshot()
+    }
+
+    func inspectTorrent(id: String, read: TorrentDetailRead) async throws -> TorrentJSON {
+        guard !closed, authenticated, !connecting else { throw DelugeError.sessionExpired }
+        do {
+            return try await readTorrent(id: id, read: read)
+        } catch InspectorRPCFailure.daemonStatusUnknown {
+            let connected: Bool? = try? await rpc("web.connected")
+            guard !closed else { throw CancellationError() }
+            try Task.checkCancellation()
+            if connected == false { throw DelugeError.daemonUnavailable }
+            throw DelugeError.unexpectedResponse
+        }
+    }
+
+    private func readTorrent(id: String, read: TorrentDetailRead) async throws -> TorrentJSON {
+        switch read {
+        case .status(let keys):
+            return try await rpc(
+                "core.get_torrent_status", params: [id, keys],
+                isInspectorRead: true, maximumResponseBytes: keys.isEmpty ? 32 * 1024 * 1024 : nil
+            )
+        case .fileTree:
+            return try await rpc("web.get_torrent_files", params: [id], isInspectorRead: true)
+        case .magnet:
+            return try await rpc("core.get_magnet_uri", params: [id], isInspectorRead: true)
+        case .membership:
+            return try await rpc("core.get_session_state", isInspectorRead: true)
+        }
     }
 
     func close() {
@@ -87,7 +130,8 @@ actor DelugeClient {
     }
 
     private func rpc<Result: Decodable>(
-        _ method: String, params: [Any] = [], rpcFailure: DelugeError = .unexpectedResponse
+        _ method: String, params: [Any] = [], rpcFailure: DelugeError = .unexpectedResponse,
+        isInspectorRead: Bool = false, maximumResponseBytes: Int? = nil
     ) async throws -> Result {
         guard !closed else { throw CancellationError() }
         if let certificateFailure = delegate.certificateFailure { throw certificateFailure }
@@ -113,6 +157,9 @@ actor DelugeClient {
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
               response.url == endpoint.rpcURL
         else { throw DelugeError.unexpectedResponse }
+        if let maximumResponseBytes, data.count > maximumResponseBytes {
+            throw DelugeError.responseTooLarge
+        }
         let decoder = JSONDecoder()
         guard let envelope = try? decoder.decode(RPCEnvelope.self, from: data), envelope.id == id else {
             throw DelugeError.unexpectedResponse
@@ -120,6 +167,13 @@ actor DelugeClient {
         if let error = envelope.error {
             if error.code == 1 && method != "auth.check_session" && method != "auth.login" {
                 throw DelugeError.sessionExpired
+            }
+            if isInspectorRead {
+                switch error.code {
+                case 2: throw DelugeError.methodUnavailable
+                case 3, 4: throw InspectorRPCFailure.daemonStatusUnknown
+                default: break
+                }
             }
             throw rpcFailure
         }
@@ -142,6 +196,10 @@ actor DelugeClient {
             .unreachable
         }
     }
+}
+
+private enum InspectorRPCFailure: Error {
+    case daemonStatusUnknown
 }
 
 private struct RPCEnvelope: Decodable {

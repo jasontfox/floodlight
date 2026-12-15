@@ -8,9 +8,11 @@ struct TorrentQueueView: View {
     let connection: ConnectionStore
     let isVisible: Bool
     let openServer: () -> Void
+    let openTorrent: (TorrentStatus) -> Void
 
     private struct PollingContext: Equatable {
         let endpoint: DelugeEndpoint?
+        let profileRevision: Int
         let isVisible: Bool
         let scenePhase: ScenePhase
     }
@@ -20,6 +22,7 @@ struct TorrentQueueView: View {
     var body: some View {
         let context = PollingContext(
             endpoint: connection.savedEndpoint,
+            profileRevision: connection.profileRevision,
             isVisible: isVisible,
             scenePhase: scenePhase
         )
@@ -36,7 +39,7 @@ struct TorrentQueueView: View {
                         Text(connection.result ?? "Connect to Deluge Web to set up your server.")
                         serverButton("Set Up Server")
                     }
-                } else if model.endpoint == context.endpoint, let snapshot = model.snapshot {
+                } else if model.endpoint == context.endpoint && model.profileRevision == context.profileRevision, let snapshot = model.snapshot {
                     summary(snapshot)
                     filterControls
 
@@ -53,7 +56,7 @@ struct TorrentQueueView: View {
                     }
 
                     torrentList
-                } else if model.endpoint == context.endpoint, let problem = model.problem {
+                } else if model.endpoint == context.endpoint && model.profileRevision == context.profileRevision, let problem = model.problem {
                     statusCard("Could not load torrents", id: "queue-error") {
                         problemDetails(problem)
                         serverButton("Open Server")
@@ -77,7 +80,7 @@ struct TorrentQueueView: View {
 
     private func poll(_ context: PollingContext) async {
         guard !Task.isCancelled else { return }
-        model.setEndpoint(context.endpoint)
+        model.setEndpoint(context.endpoint, profileRevision: context.profileRevision)
         guard context.endpoint != nil, context.isVisible, context.scenePhase == .active else { return }
 
         while !Task.isCancelled {
@@ -211,7 +214,16 @@ struct TorrentQueueView: View {
                             .frame(height: 1)
                             .accessibilityHidden(true)
                     }
-                    TorrentQueueRow(torrent: torrent, palette: palette)
+                    Button {
+                        openTorrent(torrent)
+                    } label: {
+                        TorrentQueueRow(torrent: torrent, palette: palette)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("queue-row-\(torrent.id)")
                 }
             }
             .background(palette.surface, in: .rect(cornerRadius: 14))
