@@ -53,12 +53,12 @@ struct TorrentStorageProgress: Equatable {
         case .move(let destination):
             if observed.state == "Moving" {
                 seenMoving = true
+            } else if let location = observed.location, TorrentStoragePath.matches(location, destination) {
+                feedback = .completed
             } else if observed.state == "Error", let message = observed.message,
                       message.hasPrefix("Failed to move download folder:"),
                       seenMoving || baseline?.state != observed.state || baseline?.message != message {
                 feedback = .failed(message)
-            } else if let location = observed.location, TorrentStoragePath.matches(location, destination) {
-                feedback = .completed
             }
         case .recheck:
             switch observed.state {

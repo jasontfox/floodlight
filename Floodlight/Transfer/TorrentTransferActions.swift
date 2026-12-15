@@ -322,9 +322,18 @@ final class TorrentTransferActions {
             guard let self else { return }
             defer { finish(operation) }
             do {
-                try await readStorage(operation, refreshing: true)
+                let deadline = ContinuousClock().now + .seconds(13)
+                while true {
+                    do {
+                        try await readStorage(operation, refreshing: true)
+                        break
+                    } catch ConnectionStore.StoreError.busy where ContinuousClock().now < deadline {
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                }
             } catch {
-                guard (try? checkCurrent(operation)) != nil else { return }
+                guard !Task.isCancelled, self.operation == operation,
+                      currentConnection() == operation.scope else { return }
                 storageReadFailures[id] = ConnectionStore.message(for: error)
             }
         }

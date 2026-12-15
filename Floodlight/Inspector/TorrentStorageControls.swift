@@ -76,6 +76,9 @@ struct TorrentStorageControls: View {
             if let progress = actions.storageProgress(for: model.hash) {
                 feedbackText(progress)
                     .accessibilityIdentifier("inspector-storage-feedback")
+                if progress.feedback == .unconfirmed, let status = progress.status {
+                    activeStatus(status)
+                }
             }
 
             if let error = actions.storageReadFailure(for: model.hash) {
@@ -145,15 +148,27 @@ struct TorrentStorageControls: View {
         case (.recheck, .completed): Text("Recheck complete")
         case (.recheck, .unconfirmed): Text("Recheck outcome unconfirmed")
         case (.recheck, .waiting):
-            if progress.status?.state == "Checking" {
-                if let percent = progress.status?.progress {
-                    Text("Checking · \(InspectorFormat.percent(percent))")
-                } else {
-                    Text("Checking")
-                }
+            if let status = progress.status, status.state == "Checking" {
+                activeStatus(status)
             } else {
                 Text("Waiting for Deluge to report the recheck")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func activeStatus(_ status: TorrentStorageStatus) -> some View {
+        switch status.state {
+        case "Moving":
+            Text("Moving")
+        case "Checking":
+            if let percent = status.progress {
+                Text("Checking · \(InspectorFormat.percent(percent))")
+            } else {
+                Text("Checking")
+            }
+        default:
+            EmptyView()
         }
     }
 
