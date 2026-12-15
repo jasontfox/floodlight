@@ -22,6 +22,47 @@ struct TorrentStorageStatus: Equatable, Sendable {
     }
 }
 
+extension TorrentStorageStatus {
+    static let keys = [
+        "hash", "state", "download_location", "save_path", "progress", "message",
+        "num_pieces", "num_files", "piece_length", "total_size"
+    ]
+
+    init?(_ value: TorrentJSON) {
+        guard case .object(let fields) = value,
+              let hash = fields["hash"]?.storageString, !hash.isEmpty,
+              let state = fields["state"]?.storageString, !state.isEmpty else { return nil }
+        self.hash = hash
+        self.state = state
+        let location = fields["download_location"]?.storageString
+        self.location = location.flatMap { $0.isEmpty ? nil : $0 } ?? fields["save_path"]?.storageString
+        if let progress = fields["progress"]?.storageNumber, (0...100).contains(progress) {
+            self.progress = progress
+        } else {
+            progress = nil
+        }
+        message = fields["message"]?.storageString
+        hasMetadata = ["num_pieces", "num_files", "piece_length", "total_size"].contains { key in
+            (fields[key]?.storageNumber ?? 0) > 0
+        }
+    }
+}
+
+extension TorrentJSON {
+    fileprivate var storageNumber: Double? {
+        switch self {
+        case .integer(let value): Double(value)
+        case .number(let value) where value.isFinite: value
+        default: nil
+        }
+    }
+
+    var storageString: String? {
+        guard case .string(let value) = self else { return nil }
+        return value
+    }
+}
+
 struct TorrentStorageSubmission: Equatable, Sendable {
     let outcome: TorrentTransferOutcome
     let baseline: TorrentStorageStatus?
@@ -63,7 +104,7 @@ enum TorrentStoragePath {
                       let drive = bytes.first, (65...90).contains(drive) || (97...122).contains(drive),
                       bytes.dropFirst().first == 58,
                       let separator = bytes.last, separator == 47 || separator == 92 else { return nil }
-                root = .drive(String(path.prefix(1)))
+                root = .drive(String(path.prefix(1)).uppercased())
                 components = path.dropFirst(2).split(whereSeparator: Self.isWindowsSeparator)
             }
             guard !components.contains("."), !components.contains("..") else { return nil }

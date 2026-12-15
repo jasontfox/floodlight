@@ -168,6 +168,111 @@ actor DelugeClient {
         )
     }
 
+    func submitStorage(
+        _ command: TorrentStorageCommand, id: String,
+        checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentStorageSubmission {
+        try await checkScope()
+        try Task.checkCancellation()
+        guard !id.isEmpty else {
+            return TorrentStorageSubmission(outcome: .unsent("The torrent ID is missing."), baseline: nil)
+        }
+        guard !closed, authenticated, !connecting else {
+            return TorrentStorageSubmission(outcome: .unsent("The Deluge Web session expired."), baseline: nil)
+        }
+
+        let status: TorrentStorageStatus
+        do {
+            let value = try await readTorrent(id: id, read: .status(keys: TorrentStorageStatus.keys))
+            try await checkScope()
+            try Task.checkCancellation()
+            guard let decoded = TorrentStorageStatus(value), decoded.hash == id else {
+                throw DelugeError.unexpectedResponse
+            }
+            status = decoded
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            invalidateCommandSession(for: error)
+            return TorrentStorageSubmission(
+                outcome: .unsent("Floodlight could not verify the torrent’s current storage status."), baseline: nil
+            )
+        }
+        guard status.canSubmit else {
+            return TorrentStorageSubmission(
+                outcome: .unsent("The torrent’s current state or metadata does not allow storage actions."),
+                baseline: status
+            )
+        }
+
+        let method: String
+        let params: [Any]
+        switch command {
+        case .move(let destination):
+            guard let location = status.location, TorrentStoragePath.canMove(from: location, to: destination) else {
+                return TorrentStorageSubmission(
+                    outcome: .unsent("Enter a different absolute path using the server’s path style."),
+                    baseline: status
+                )
+            }
+            method = "core.move_storage"
+            params = [[id], destination]
+        case .recheck:
+            method = "core.force_recheck"
+            params = [[id]]
+        }
+
+        let outcome = try await submitCommand(
+            method, params: params, result: .null,
+            preparationFailure: "Floodlight could not prepare the storage request.",
+            unavailable: "This storage command is unavailable on the Deluge Web server.",
+            checkScope: checkScope
+        )
+        return TorrentStorageSubmission(outcome: outcome, baseline: status)
+    }
+
+    func storageStatus(
+        id: String, checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentStorageStatus? {
+        try await checkScope()
+        try Task.checkCancellation()
+        guard !id.isEmpty else { throw DelugeError.unexpectedResponse }
+
+        let value: TorrentJSON
+        do {
+            value = try await inspectTorrent(id: id, read: .status(keys: TorrentStorageStatus.keys))
+        } catch DelugeError.unexpectedResponse {
+            return try await storageStatusAfterMissingRead(id: id, checkScope: checkScope)
+        }
+
+        try await checkScope()
+        try Task.checkCancellation()
+        if value == .object([:]) {
+            return try await storageStatusAfterMissingRead(id: id, checkScope: checkScope)
+        }
+        guard let status = TorrentStorageStatus(value), status.hash == id else {
+            throw DelugeError.unexpectedResponse
+        }
+        return status
+    }
+
+    private func storageStatusAfterMissingRead(
+        id: String, checkScope: @MainActor @Sendable () throws -> Void
+    ) async throws -> TorrentStorageStatus? {
+        try await checkScope()
+        try Task.checkCancellation()
+        let value = try await inspectTorrent(id: id, read: .membership)
+        try await checkScope()
+        try Task.checkCancellation()
+        guard case .array(let entries) = value else { throw DelugeError.unexpectedResponse }
+        let ids = entries.compactMap(\.storageString)
+        guard ids.count == entries.count,
+              !ids.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) else {
+            throw DelugeError.unexpectedResponse
+        }
+        return nil
+    }
+
     private func invalidateCommandSession(for error: Error) {
         switch error {
         case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
