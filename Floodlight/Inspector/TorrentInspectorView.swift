@@ -107,10 +107,9 @@ struct TorrentInspectorView: View {
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
-        .confirmationDialog(
+        .alert(
             "Remove \(removalConfirmation?.name ?? "")?",
             isPresented: isConfirmingRemoval,
-            titleVisibility: .visible,
             presenting: removalConfirmation
         ) { confirmation in
             Button("Remove Torrent, Keep Data", role: .destructive) {
