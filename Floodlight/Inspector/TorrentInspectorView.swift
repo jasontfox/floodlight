@@ -9,6 +9,7 @@ struct TorrentInspectorView: View {
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
+    @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
     let isVisible: Bool
     let didClose: () -> Void
@@ -72,7 +73,10 @@ struct TorrentInspectorView: View {
             } else {
                 GeometryReader { geometry in
                     if tabsFit(width: geometry.size.width - 32) {
-                        tabs
+                        ViewThatFits(in: .vertical) {
+                            tabs
+                            continuous
+                        }
                     } else {
                         continuous
                     }
@@ -141,6 +145,12 @@ struct TorrentInspectorView: View {
         VStack(alignment: .leading, spacing: 12) {
             heading
             TorrentInspectorSummary(model: model, palette: palette)
+            if selectedCategory != .overview, case .failed = model.loadState(.overview) {
+                Text(model.hasLoaded(.overview) ? "Transfer summary is out of date" : "Could not load transfer summary")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondaryText)
+                    .accessibilityIdentifier("inspector-summary-error")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -174,6 +184,7 @@ struct TorrentInspectorView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 16)
             }
+            .frame(minHeight: 88)
             .id(selectedCategory)
         }
         .padding(.horizontal, 16)
@@ -201,27 +212,29 @@ struct TorrentInspectorView: View {
     }
 
     private var continuous: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    header
-                    ForEach(Category.allCases, id: \.self) { category in
-                        continuousSection(category, proxy: proxy)
-                            .id(category)
-                    }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                header
+                ForEach(Category.allCases, id: \.self) { category in
+                    continuousSection(category)
+                        .id(category)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
             }
-            .task {
-                if selectedCategory != .overview {
-                    proxy.scrollTo(selectedCategory, anchor: .top)
-                }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .scrollPosition($sectionPosition)
+        .onAppear {
+            if selectedCategory == .overview {
+                sectionPosition.scrollTo(edge: .top)
+            } else {
+                sectionPosition.scrollTo(id: selectedCategory, anchor: .top)
             }
         }
     }
 
-    private func continuousSection(_ category: Category, proxy: ScrollViewProxy) -> some View {
+    private func continuousSection(_ category: Category) -> some View {
         let expanded = expandedCategory == category
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -229,7 +242,7 @@ struct TorrentInspectorView: View {
                     expandedCategory = nil
                 } else {
                     show(category)
-                    proxy.scrollTo(category, anchor: .top)
+                    sectionPosition.scrollTo(id: category, anchor: .top)
                 }
             } label: {
                 HStack {

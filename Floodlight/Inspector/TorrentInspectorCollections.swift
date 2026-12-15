@@ -83,6 +83,8 @@ private struct InspectorFileRow: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        let size = InspectorFormat.bytes(file.size)
+        let priority = InspectorFormat.priority(file.priority, isDirectory: file.children != nil)
 
         return layout {
             VStack(alignment: .leading, spacing: 3) {
@@ -90,10 +92,11 @@ private struct InspectorFileRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(InspectorFormat.bytes(file.size)) · \(InspectorFormat.priority(file.priority, isDirectory: file.children != nil))")
+                Text("\(size) · \(priority)")
                     .font(.caption)
                     .foregroundStyle(palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Size \(size), priority \(priority)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
