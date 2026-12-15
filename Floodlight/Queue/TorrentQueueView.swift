@@ -3,9 +3,10 @@ import SwiftUI
 struct TorrentQueueView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = TorrentQueueModel()
 
     let connection: ConnectionStore
+    let model: TorrentQueueModel
+    let transfers: TorrentTransferActions
     let isVisible: Bool
     let openServer: () -> Void
     let openTorrent: (TorrentStatus) -> Void
@@ -15,6 +16,7 @@ struct TorrentQueueView: View {
         let profileRevision: Int
         let isVisible: Bool
         let scenePhase: ScenePhase
+        let isTransferRunning: Bool
     }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
@@ -24,7 +26,8 @@ struct TorrentQueueView: View {
             endpoint: connection.savedEndpoint,
             profileRevision: connection.profileRevision,
             isVisible: isVisible,
-            scenePhase: scenePhase
+            scenePhase: scenePhase,
+            isTransferRunning: transfers.isRunning
         )
 
         ScrollView {
@@ -79,11 +82,12 @@ struct TorrentQueueView: View {
     }
 
     private func poll(_ context: PollingContext) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, context.profileRevision == connection.profileRevision else { return }
         model.setEndpoint(context.endpoint, profileRevision: context.profileRevision)
-        guard context.endpoint != nil, context.isVisible, context.scenePhase == .active else { return }
+        guard context.endpoint != nil, context.isVisible, context.scenePhase == .active,
+              !context.isTransferRunning else { return }
 
-        while !Task.isCancelled {
+        while !Task.isCancelled, !transfers.isRunning, context.profileRevision == connection.profileRevision {
             let completed = await model.refresh { try await connection.snapshot() }
             if completed, model.problem?.requiresServer == true { return }
             do {
@@ -214,20 +218,43 @@ struct TorrentQueueView: View {
                             .frame(height: 1)
                             .accessibilityHidden(true)
                     }
-                    Button {
-                        openTorrent(torrent)
-                    } label: {
-                        TorrentQueueRow(torrent: torrent, palette: palette)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("queue-row-\(torrent.id)")
+                    torrentRow(torrent)
                 }
             }
             .background(palette.surface, in: .rect(cornerRadius: 14))
             .overlay { cardBorder }
+        }
+    }
+
+    private func torrentRow(_ torrent: TorrentStatus) -> some View {
+        let controls = TorrentTransferControls(
+            actions: transfers, id: torrent.id, name: torrent.name, state: torrent.state,
+            palette: palette, isQueue: true
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    openTorrent(torrent)
+                } label: {
+                    TorrentQueueRow(torrent: torrent, palette: palette)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("queue-row-\(torrent.id)")
+
+                controls
+                    .padding(.trailing, transfers.pendingID == torrent.id || transfers.feedback(for: torrent.id) != nil
+                             || TorrentTransferCommand.available(for: torrent.state) != nil ? 12 : 0)
+            }
+
+            if transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
+                controls.feedback
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
         }
     }
 
