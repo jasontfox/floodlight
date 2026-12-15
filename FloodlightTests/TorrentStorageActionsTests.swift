@@ -132,12 +132,15 @@ final class TorrentStorageActionsTests: XCTestCase {
     }
 
     @MainActor
-    func testHealthyReadWithoutCheckingKeepsUnconfirmedFeedbackAndUnlocks() async throws {
+    func testFastAcknowledgedRecheckTimesOutUnconfirmedAndRefreshUnlocks() async throws {
         let harness = try await Harness()
-        harness.submitStorage = { _, _ in .init(outcome: .unconfirmed, baseline: self.status()) }
+        harness.submitStorage = { _, _ in .init(outcome: .acknowledged, baseline: self.status()) }
         harness.readStorage = { _ in self.status() }
         perform(.recheck, on: harness)
-        try await idle(harness)
+        try await wait(timeout: .seconds(16)) { !harness.actions.isRunning }
+        XCTAssertGreaterThan(harness.storageReads, 1)
+        XCTAssertEqual(harness.actions.storageProgress(for: selected)?.feedback, .unconfirmed)
+        XCTAssertTrue(harness.actions.requiresStorageRefresh(for: selected))
         refresh(harness)
         try await idle(harness)
         let progress = try XCTUnwrap(harness.actions.storageProgress(for: selected))
@@ -154,8 +157,8 @@ final class TorrentStorageActionsTests: XCTestCase {
         harness.readStorage = { _ in nil }
         perform(move, on: harness)
         try await idle(harness)
-        XCTAssertEqual(harness.actions.removalObservation?.id, selected)
-        XCTAssertEqual(harness.actions.removalObservation?.scope, harness.scope)
+        let observation = try XCTUnwrap(harness.actions.storageObservation(for: selected))
+        XCTAssertNil(observation.status)
         XCTAssertNil(harness.actions.storageProgress(for: selected))
     }
 
@@ -200,8 +203,8 @@ final class TorrentStorageActionsTests: XCTestCase {
     }
 
     @MainActor
-    private func wait(until condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(4)
+    private func wait(timeout: Duration = .seconds(4), until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
         while !condition() {
             guard ContinuousClock.now < deadline else { throw WaitTimeout() }
             try await Task.sleep(for: .milliseconds(10))
