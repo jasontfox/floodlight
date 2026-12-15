@@ -1,0 +1,80 @@
+import XCTest
+
+final class FloodlightUITests: XCTestCase {
+    @MainActor
+    func testTorrentsOpensServerAndAllTabsAreReachable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["torrents-title"].exists)
+        XCTAssertTrue(app.staticTexts["No server configured"].exists)
+        let shortcut = app.buttons["server-status-shortcut"]
+        reveal(shortcut, in: app)
+        XCTAssertEqual(shortcut.label, "View Server status")
+        XCTAssertGreaterThanOrEqual(shortcut.frame.height, 44)
+        shortcut.tap()
+        XCTAssertTrue(app.staticTexts["server-title"].exists)
+
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["settings-title"].exists)
+        app.tabBars.buttons["Torrents"].tap()
+        XCTAssertTrue(app.staticTexts["torrents-title"].exists)
+        app.tabBars.buttons["Server"].tap()
+        XCTAssertTrue(app.staticTexts["server-title"].exists)
+    }
+
+    @MainActor
+    func testAppearanceSelectionSurvivesRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+
+        let system = app.buttons["appearance-system"]
+        let light = app.buttons["appearance-light"]
+        let dark = app.buttons["appearance-dark"]
+        reveal(system, in: app)
+        system.tap()
+        defer {
+            if !system.isHittable, app.scrollViews.firstMatch.exists {
+                app.scrollViews.firstMatch.swipeDown()
+            }
+            if system.isHittable {
+                system.tap()
+            }
+        }
+        XCTAssertTrue(system.isSelected)
+
+        reveal(light, in: app)
+        XCTAssertEqual(light.label, "Light")
+        XCTAssertGreaterThanOrEqual(light.frame.height, 44)
+        light.tap()
+        XCTAssertTrue(light.isSelected)
+
+        reveal(dark, in: app)
+        XCTAssertEqual(dark.label, "Dark")
+        XCTAssertGreaterThanOrEqual(dark.frame.height, 44)
+        dark.tap()
+        XCTAssertTrue(dark.isSelected)
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        reveal(dark, in: app)
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertFalse(system.isSelected)
+    }
+
+    @MainActor
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        let scrollView = app.scrollViews.firstMatch
+        for _ in 0..<3 {
+            if element.isHittable || !scrollView.exists {
+                break
+            }
+            scrollView.swipeUp()
+        }
+        XCTAssertTrue(element.isHittable)
+    }
+}
