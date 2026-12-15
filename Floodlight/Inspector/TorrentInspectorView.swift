@@ -12,7 +12,8 @@ struct TorrentInspectorView: View {
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
     let transfers: TorrentTransferActions
-    let initialTransferObservation: TorrentTransferActions.Observation?
+    let scope: TorrentTransferActions.Scope
+    let initialTransferObservation: TorrentTransferActions.TransferObservation?
     let isVisible: Bool
     let didClose: () -> Void
 
@@ -46,7 +47,7 @@ struct TorrentInspectorView: View {
         endpoint: URL,
         profileRevision: Int,
         transfers: TorrentTransferActions,
-        initialTransferObservation: TorrentTransferActions.Observation?,
+        initialTransferObservation: TorrentTransferActions.TransferObservation?,
         isVisible: Bool,
         didClose: @escaping () -> Void
     ) {
@@ -54,6 +55,7 @@ struct TorrentInspectorView: View {
             row: torrent, endpoint: endpoint, store: connection, profileRevision: profileRevision
         ))
         self.transfers = transfers
+        scope = TorrentTransferActions.Scope(endpoint: endpoint, profileRevision: profileRevision)
         self.initialTransferObservation = initialTransferObservation
         self.isVisible = isVisible
         self.didClose = didClose
@@ -158,7 +160,7 @@ struct TorrentInspectorView: View {
     private var header: some View {
         let controls = TorrentTransferControls(
             actions: transfers, id: model.hash, name: model.name, state: model.state,
-            palette: palette, isQueue: false
+            scope: scope, palette: palette, isQueue: false
         )
 
         return VStack(alignment: .leading, spacing: 12) {

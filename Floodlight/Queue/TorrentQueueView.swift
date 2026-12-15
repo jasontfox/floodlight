@@ -226,13 +226,13 @@ struct TorrentQueueView: View {
         }
     }
 
+    @ViewBuilder
     private func torrentRow(_ torrent: TorrentStatus) -> some View {
-        let controls = TorrentTransferControls(
-            actions: transfers, id: torrent.id, name: torrent.name, state: torrent.state,
-            palette: palette, isQueue: true
-        )
+        let scope = model.endpoint.map {
+            TorrentTransferActions.Scope(endpoint: $0.baseURL, profileRevision: model.profileRevision)
+        }
 
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button {
                     openTorrent(torrent)
@@ -245,17 +245,24 @@ struct TorrentQueueView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("queue-row-\(torrent.id)")
 
-                controls
-                    .padding(.trailing, transfers.pendingID == torrent.id || transfers.feedback(for: torrent.id) != nil
-                             || TorrentTransferCommand.available(for: torrent.state) != nil ? 12 : 0)
+                if let scope {
+                    transferControls(torrent, scope: scope)
+                }
             }
 
-            if transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
-                controls.feedback
+            if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
+                transferControls(torrent, scope: scope).feedback
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
             }
         }
+    }
+
+    private func transferControls(_ torrent: TorrentStatus, scope: TorrentTransferActions.Scope) -> TorrentTransferControls {
+        TorrentTransferControls(
+            actions: transfers, id: torrent.id, name: torrent.name, state: torrent.state,
+            scope: scope, palette: palette, isQueue: true
+        )
     }
 
     private func statusCard<Details: View>(

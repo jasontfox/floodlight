@@ -5,6 +5,7 @@ struct TorrentTransferControls: View {
     let id: String
     let name: String
     let state: String
+    let scope: TorrentTransferActions.Scope
     let palette: BrandPalette
     let isQueue: Bool
 
@@ -15,21 +16,22 @@ struct TorrentTransferControls: View {
             ProgressView()
                 .tint(palette.accent)
                 .frame(minWidth: 44, minHeight: 44)
+                .padding(.trailing, isQueue ? 12 : 0)
                 .accessibilityLabel("Updating transfer for \(name)")
                 .accessibilityIdentifier(elementID("progress"))
         } else if actions.feedback(for: id) != nil {
             transferButton("Refresh", icon: "arrow.clockwise", label: "Refresh transfer for \(name)", id: elementID("refresh")) {
-                actions.refresh(id: id)
+                actions.refresh(id: id, expectedScope: scope)
             }
         } else if let command = TorrentTransferCommand.available(for: state) {
             switch command {
             case .pause:
                 transferButton("Pause", icon: "pause.fill", label: "Pause \(name)", id: elementID()) {
-                    actions.perform(.pause, id: id, initialState: state)
+                    actions.perform(.pause, id: id, initialState: state, expectedScope: scope)
                 }
             case .resume:
                 transferButton("Resume", icon: "play.fill", label: "Resume \(name)", id: elementID()) {
-                    actions.perform(.resume, id: id, initialState: state)
+                    actions.perform(.resume, id: id, initialState: state, expectedScope: scope)
                 }
             }
         }
@@ -67,9 +69,13 @@ struct TorrentTransferControls: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon)
-                .labelStyle(.automatic)
-                .modifier(TransferLabelStyle(isQueue: isQueue))
+            Group {
+                if isQueue {
+                    Image(systemName: icon)
+                } else {
+                    Label(title, systemImage: icon)
+                }
+            }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.accent)
                 .padding(.horizontal, isQueue ? 0 : 12)
@@ -78,20 +84,9 @@ struct TorrentTransferControls: View {
                 .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .padding(.trailing, isQueue ? 12 : 0)
         .disabled(actions.isRunning)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
-    }
-}
-
-private struct TransferLabelStyle: ViewModifier {
-    let isQueue: Bool
-
-    func body(content: Content) -> some View {
-        if isQueue {
-            content.labelStyle(.iconOnly)
-        } else {
-            content.labelStyle(.titleAndIcon)
-        }
     }
 }

@@ -63,10 +63,12 @@ final class TorrentQueueModel {
         refreshRevision += 1
     }
 
+    func matches(_ scope: TorrentTransferActions.Scope) -> Bool {
+        endpoint?.baseURL == scope.endpoint && profileRevision == scope.profileRevision
+    }
+
     func applyTransferSnapshot(_ snapshot: TorrentSnapshot, scope: TorrentTransferActions.Scope) -> Bool {
-        guard !Task.isCancelled, endpoint?.baseURL == scope.endpoint, profileRevision == scope.profileRevision else {
-            return false
-        }
+        guard !Task.isCancelled, matches(scope) else { return false }
         invalidateRefresh()
         apply(snapshot)
         return true

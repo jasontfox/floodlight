@@ -16,7 +16,7 @@ final class TorrentTransferActions {
         case refreshRequired
     }
 
-    struct Observation: Equatable {
+    struct TransferObservation: Equatable {
         let revision = UUID()
         let torrent: TorrentStatus?
     }
@@ -36,7 +36,7 @@ final class TorrentTransferActions {
     private var operation: Operation?
     private var task: Task<Void, Never>?
     private var feedbackByID: [String: Feedback] = [:]
-    private var observations: [String: Observation] = [:]
+    private var observations: [String: TransferObservation] = [:]
 
     var pendingID: String? {
         guard let operation, operation.scope == currentConnection() else { return nil }
@@ -62,7 +62,7 @@ final class TorrentTransferActions {
         return feedbackByID[id]
     }
 
-    func observation(for id: String) -> Observation? {
+    func observation(for id: String) -> TransferObservation? {
         guard scope == currentConnection() else { return nil }
         return observations[id]
     }
@@ -83,8 +83,13 @@ final class TorrentTransferActions {
         perform(command, id: id, initialState: state)
     }
 
-    func perform(_ command: TorrentTransferCommand, id: String, initialState: String?) {
-        guard feedback(for: id) == nil, let operation = begin(id: id) else { return }
+    func perform(
+        _ command: TorrentTransferCommand,
+        id: String,
+        initialState: String?,
+        expectedScope: Scope? = nil
+    ) {
+        guard feedback(for: id) == nil, let operation = begin(id: id, expectedScope: expectedScope) else { return }
         task = Task { [weak self] in
             guard let self else { return }
             defer { finish(operation) }
@@ -108,8 +113,8 @@ final class TorrentTransferActions {
         }
     }
 
-    func refresh(id: String) {
-        guard feedback(for: id) != nil, let operation = begin(id: id) else { return }
+    func refresh(id: String, expectedScope: Scope? = nil) {
+        guard feedback(for: id) != nil, let operation = begin(id: id, expectedScope: expectedScope) else { return }
         task = Task { [weak self] in
             guard let self else { return }
             defer { finish(operation) }
@@ -117,9 +122,10 @@ final class TorrentTransferActions {
         }
     }
 
-    private func begin(id: String) -> Operation? {
+    private func begin(id: String, expectedScope: Scope?) -> Operation? {
         connectionDidChange()
-        guard let scope, operation == nil, !id.isEmpty else { return nil }
+        guard let scope, expectedScope == nil || scope == expectedScope,
+              queue.matches(scope), operation == nil, !id.isEmpty else { return nil }
         let operation = Operation(scope: scope, id: id)
         self.operation = operation
         queue.invalidateRefresh()
@@ -187,7 +193,7 @@ final class TorrentTransferActions {
 
         try checkCurrent(operation)
         guard queue.applyTransferSnapshot(loaded, scope: operation.scope) else { return }
-        observations[operation.id] = Observation(torrent: loaded.torrents.first { $0.id == operation.id })
+        observations[operation.id] = TransferObservation(torrent: loaded.torrents.first { $0.id == operation.id })
         feedbackByID[operation.id] = nil
     }
 }

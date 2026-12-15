@@ -39,7 +39,7 @@ struct AppShell: View {
         let row: TorrentStatus
         let endpoint: URL
         let profileRevision: Int
-        let transferObservation: TorrentTransferActions.Observation?
+        let transferObservation: TorrentTransferActions.TransferObservation?
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.row.id == rhs.row.id && lhs.endpoint == rhs.endpoint && lhs.profileRevision == rhs.profileRevision
