@@ -12,12 +12,15 @@ struct TorrentTransferControls: View {
     private var identifier: String { isQueue ? "queue-transfer" : "inspector-transfer" }
 
     var body: some View {
-        if actions.pendingID == id {
+        if actions.isRemoving(id: id) && !isQueue {
+            EmptyView()
+        } else if actions.pendingID == id {
             ProgressView()
                 .tint(palette.accent)
                 .frame(minWidth: 44, minHeight: 44)
                 .padding(.trailing, isQueue ? 12 : 0)
-                .accessibilityLabel("Updating transfer for \(name)")
+                .accessibilityLabel(actions.isRemoving(id: id)
+                    ? Text("Checking removal for \(name)") : Text("Updating transfer for \(name)"))
                 .accessibilityIdentifier(elementID("progress"))
         } else if actions.feedback(for: id) != nil {
             transferButton("Refresh", icon: "arrow.clockwise", label: "Refresh transfer for \(name)", id: elementID("refresh")) {
@@ -85,7 +88,7 @@ struct TorrentTransferControls: View {
         }
         .buttonStyle(.plain)
         .padding(.trailing, isQueue ? 12 : 0)
-        .disabled(actions.isRunning)
+        .disabled(actions.isRunning || actions.requiresRemovalRefresh(for: id))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }

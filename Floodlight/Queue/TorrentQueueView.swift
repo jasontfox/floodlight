@@ -43,6 +43,10 @@ struct TorrentQueueView: View {
                         serverButton("Set Up Server")
                     }
                 } else if model.endpoint == context.endpoint && model.profileRevision == context.profileRevision, let snapshot = model.snapshot {
+                    if let notice = transfers.removalNotice {
+                        removalNotice(notice)
+                    }
+
                     summary(snapshot)
                     filterControls
 
@@ -95,6 +99,29 @@ struct TorrentQueueView: View {
             } catch {
                 return
             }
+        }
+    }
+
+    private func removalNotice(_ notice: TorrentTransferActions.RemovalNotice) -> some View {
+        let message: LocalizedStringKey = switch notice {
+        case .deleteRequested: "Torrent removed. Deluge was asked to delete its files."
+        case .deletionUnconfirmed: "Torrent is no longer in Deluge. File deletion is unconfirmed."
+        }
+
+        return statusCard(message, id: "queue-removal-notice") {
+            Button {
+                transfers.dismissRemovalNotice()
+            } label: {
+                Text("Dismiss")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(palette.selectedControl, in: .rect(cornerRadius: 10))
+                    .contentShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("queue-removal-notice-dismiss")
         }
     }
 
@@ -205,7 +232,7 @@ struct TorrentQueueView: View {
     private var torrentList: some View {
         let torrents = model.visibleTorrents
 
-        if model.snapshot?.torrents.isEmpty == true {
+        if model.torrents.isEmpty {
             statusCard("No torrents on this server.", id: "queue-empty-server") {}
         } else if torrents.isEmpty {
             statusCard("No torrents match this filter.", id: "queue-empty-filter") {}
@@ -250,7 +277,15 @@ struct TorrentQueueView: View {
                 }
             }
 
-            if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
+            if transfers.pendingID != torrent.id, transfers.requiresRemovalRefresh(for: torrent.id) {
+                Text("Removal needs a refresh in Details")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("queue-removal-feedback-\(torrent.id)")
+            } else if let scope, transfers.pendingID != torrent.id, transfers.feedback(for: torrent.id) != nil {
                 transferControls(torrent, scope: scope).feedback
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)

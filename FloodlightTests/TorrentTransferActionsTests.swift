@@ -188,23 +188,34 @@ final class TorrentTransferActionsTests: XCTestCase {
 }
 
 @MainActor
-private final class Harness {
+final class Harness {
     let queue = TorrentQueueModel()
     private let endpoint: DelugeEndpoint
     private var revision = 1
     private(set) var attempts = 0
     private(set) var reads = 0
+    private(set) var removalAttempts = 0
+    var scope: TorrentTransferActions.Scope { .init(endpoint: endpoint.baseURL, profileRevision: revision) }
+    var submitRemoval: @MainActor (TorrentRemovalChoice, String) async throws -> TorrentTransferOutcome = {
+        _, _ in .acknowledged
+    }
     var submit: @MainActor (TorrentTransferCommand, String) async throws -> TorrentTransferOutcome = { _, _ in .acknowledged }
     var snapshot: @MainActor () async throws -> TorrentSnapshot = { throw DelugeError.unreachable }
 
     lazy var actions = TorrentTransferActions(
         queue: queue,
-        currentConnection: { [unowned self] in .init(endpoint: endpoint.baseURL, profileRevision: revision) },
+        currentConnection: { [unowned self] in scope },
         submit: { [unowned self] command, id, url, profileRevision in
             XCTAssertEqual(url, endpoint.baseURL)
             XCTAssertEqual(profileRevision, revision)
             attempts += 1
             return try await submit(command, id)
+        },
+        submitRemoval: { [unowned self] choice, id, url, profileRevision in
+            XCTAssertEqual(url, endpoint.baseURL)
+            XCTAssertEqual(profileRevision, revision)
+            removalAttempts += 1
+            return try await submitRemoval(choice, id)
         },
         snapshot: { [unowned self] in
             reads += 1
@@ -235,7 +246,7 @@ private final class Harness {
 }
 
 @MainActor
-private final class SuspendedSnapshot {
+final class SuspendedSnapshot {
     private var continuation: CheckedContinuation<TorrentSnapshot, Never>?
     var isWaiting: Bool { continuation != nil }
 
