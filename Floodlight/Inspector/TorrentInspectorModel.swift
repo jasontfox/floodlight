@@ -28,6 +28,8 @@ final class TorrentInspectorModel {
     private var task: Task<Void, Never>?
     private var suspended = false
     private var preserveTransferFields = false
+    private var lastDownloadLocation: String?
+    private var storageMetadata: Bool?
     private static let transferKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
 
     private(set) var isRemoved = false
@@ -76,6 +78,12 @@ final class TorrentInspectorModel {
     }
 
     private var metadata: InspectorMetadata { InspectorMetadata(raw) }
+    var hasStorageMetadata: Bool { storageMetadata ?? (metadata == .available) }
+
+    var downloadLocation: String? {
+        raw["download_location"]?.inspectorText ?? raw["save_path"]?.inspectorText ?? lastDownloadLocation
+    }
+
     var isWaitingForMetadata: Bool { metadata == .waiting }
 
     var pieceMessage: String {
@@ -85,7 +93,11 @@ final class TorrentInspectorModel {
     }
 
     func rows(_ section: InspectorSection) -> [InspectorField] {
-        TorrentInspectorContent.fields(for: section).map { $0.row(in: raw, metadata: metadata) }
+        var values = raw
+        if section == .storage, let downloadLocation {
+            values["download_location"] = .string(downloadLocation)
+        }
+        return TorrentInspectorContent.fields(for: section).map { $0.row(in: values, metadata: metadata) }
     }
 
     func loadState(_ section: InspectorSection) -> InspectorLoadState { loadStates[section] ?? .idle }
@@ -135,6 +147,24 @@ final class TorrentInspectorModel {
             pending.removeAll()
             isRemoved = true
         }
+    }
+
+    func applyStorageObservation(_ status: TorrentStorageStatus?) {
+        guard matchesConnection(), !isRemoved else { return }
+        guard let status else {
+            applyTransferObservation(nil)
+            return
+        }
+        guard status.hash == hash else { return }
+
+        raw["state"] = .string(status.state)
+        raw["progress"] = status.progress.map(TorrentJSON.number)
+        raw["message"] = status.message.map(TorrentJSON.string)
+        if let location = status.location {
+            raw["download_location"] = .string(location)
+            lastDownloadLocation = location
+        }
+        storageMetadata = status.hasMetadata
     }
 
     func suspend() {
@@ -203,9 +233,12 @@ final class TorrentInspectorModel {
             let updated = preserveTransferFields ? keys.filter { !Self.transferKeys.contains($0) } : keys
             replaceScalars(in: updated, with: values)
             preserveTransferFields = false
+            lastDownloadLocation = downloadLocation
+            storageMetadata = nil
         case .storage, .options:
             let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.fields(for: section))
             replaceScalars(in: keys, with: try await status(keys))
+            if section == .storage { lastDownloadLocation = downloadLocation }
         case .files:
             try await loadFiles()
         case .trackers:

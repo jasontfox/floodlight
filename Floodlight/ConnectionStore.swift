@@ -181,7 +181,7 @@ final class ConnectionStore {
     func submitTransfer(
         _ command: TorrentTransferCommand, id: String, endpoint: URL, profileRevision: Int
     ) async throws -> TorrentTransferOutcome {
-        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision) { client, checkScope in
+        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision, unsent: TorrentTransferOutcome.unsent) { client, checkScope in
             try await client.submitTransfer(command, id: id, checkScope: checkScope)
         }
     }
@@ -189,22 +189,56 @@ final class ConnectionStore {
     func removeTorrent(
         _ choice: TorrentRemovalChoice, id: String, endpoint: URL, profileRevision: Int
     ) async throws -> TorrentTransferOutcome {
-        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision) { client, checkScope in
+        try await submitTorrentCommand(id: id, endpoint: endpoint, profileRevision: profileRevision, unsent: TorrentTransferOutcome.unsent) { client, checkScope in
             try await client.removeTorrent(choice, id: id, checkScope: checkScope)
         }
     }
 
-    private func submitTorrentCommand(
+    func submitStorage(
+        _ command: TorrentStorageCommand, id: String, endpoint: URL, profileRevision: Int
+    ) async throws -> TorrentStorageSubmission {
+        try await submitTorrentCommand(
+            id: id, endpoint: endpoint, profileRevision: profileRevision,
+            unsent: { TorrentStorageSubmission(outcome: .unsent($0), baseline: nil) }
+        ) { client, checkScope in
+            try await client.submitStorage(command, id: id, checkScope: checkScope)
+        }
+    }
+
+    func storageStatus(id: String, endpoint: URL, profileRevision: Int) async throws -> TorrentStorageStatus? {
+        try Task.checkCancellation()
+        guard !isWorking, confirmation == nil else { throw StoreError.busy }
+        if needsKeychainRead {
+            try loadSavedConnection(publishStatus: false)
+        }
+        let checkScope: @MainActor @Sendable () throws -> Void = {
+            guard self.profileRevision == profileRevision, self.savedEndpoint?.baseURL == endpoint else {
+                throw CancellationError()
+            }
+        }
+        try checkScope()
+        guard let saved else { throw CancellationError() }
+
+        return try await recordRead(isInspector: true) {
+            let client = try await clientForInspection(saved)
+            let value = try await client.storageStatus(id: id, checkScope: checkScope)
+            try checkScope()
+            return value
+        }
+    }
+
+    private func submitTorrentCommand<Value>(
         id: String, endpoint: URL, profileRevision: Int,
-        submit: (DelugeClient, @MainActor @Sendable () throws -> Void) async throws -> TorrentTransferOutcome
-    ) async throws -> TorrentTransferOutcome {
+        unsent: (String) -> Value,
+        submit: (DelugeClient, @MainActor @Sendable () throws -> Void) async throws -> Value
+    ) async throws -> Value {
         guard !isWorking, confirmation == nil else { throw StoreError.busy }
         try Task.checkCancellation()
         if needsKeychainRead {
             do {
                 try loadSavedConnection(publishStatus: false)
             } catch {
-                return .unsent(Self.message(for: error))
+                return unsent(Self.message(for: error))
             }
         }
         guard let saved, saved.endpoint.baseURL == endpoint, self.profileRevision == profileRevision else {
@@ -213,7 +247,7 @@ final class ConnectionStore {
 
         isWorking = true
         defer { isWorking = false }
-        guard !id.isEmpty else { return .unsent("The torrent ID is missing.") }
+        guard !id.isEmpty else { return unsent("The torrent ID is missing.") }
 
         let client: DelugeClient
         do {
@@ -221,7 +255,7 @@ final class ConnectionStore {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            return .unsent(Self.message(for: error, pinned: saved.fingerprint != nil))
+            return unsent(Self.message(for: error, pinned: saved.fingerprint != nil))
         }
 
         let outcome = try await submit(client) {

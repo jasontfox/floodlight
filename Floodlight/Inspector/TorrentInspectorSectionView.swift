@@ -15,6 +15,8 @@ struct TorrentInspectorMoreView: View {
     let model: TorrentInspectorModel
     let presentation: InspectorPresentation
 
+    let storageControls: TorrentStorageControls
+
     private let sections: [InspectorSection] = [.metadata, .storage, .options, .pieces, .additional]
 
     var body: some View {
@@ -54,6 +56,9 @@ struct TorrentInspectorMoreView: View {
                     .accessibilityIdentifier("inspector-section-\(section.id)")
 
                     if expanded {
+                        if section == .storage {
+                            storageControls
+                        }
                         TorrentInspectorSectionView(
                             model: model, presentation: presentation, section: section
                         )
@@ -84,7 +89,8 @@ struct TorrentInspectorSectionView: View {
             case .storage, .options:
                 loadStatus(.overview)
                 if model.hasLoaded(.overview) {
-                    InspectorFieldsView(fields: model.rows(section))
+                    let rows = model.rows(section)
+                    InspectorFieldsView(fields: section == .storage ? rows.filter { $0.id != "download_location" } : rows)
                 }
             case .metadata:
                 if model.hasLoaded(.overview) {
