@@ -196,6 +196,7 @@ struct TorrentStorageControls: View {
     private struct MoveSheet: View {
         @Environment(\.dismiss) private var dismiss
         @State private var destination = ""
+        @FocusState private var destinationFocused: Bool
 
         let torrent: String
         let location: String
@@ -219,7 +220,12 @@ struct TorrentStorageControls: View {
                                 .textFieldStyle(.roundedBorder)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
-                                .frame(minHeight: 44)
+                                .focused($destinationFocused)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    destinationFocused = true
+                                })
                                 .accessibilityIdentifier("inspector-storage-destination")
                             if !destination.isEmpty && !valid {
                                 Text("Enter a different absolute path in the server’s path format.")
