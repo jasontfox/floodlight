@@ -3,10 +3,11 @@ import SwiftUI
 @main
 struct FloodlightApp: App {
     @AppStorage("appearance") private var appearance = Appearance.system
+    @State private var connection = ConnectionStore()
 
     var body: some Scene {
         WindowGroup {
-            AppShell(appearance: $appearance)
+            AppShell(appearance: $appearance, connection: connection)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

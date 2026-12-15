@@ -4,6 +4,7 @@ struct AppShell: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab: Screen = .torrents
     @Binding var appearance: Appearance
+    let connection: ConnectionStore
 
     private enum Screen {
         case torrents
@@ -23,7 +24,7 @@ struct AppShell: View {
                         Button {
                             tab = .server
                         } label: {
-                            Text("View Server status")
+                            Text(connection.savedEndpoint == nil ? "Set Up Server" : "View Server status")
                                 .font(.body.weight(.semibold))
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 10)
@@ -40,7 +41,7 @@ struct AppShell: View {
 
             Tab("Server", systemImage: "server.rack", value: .server) {
                 screen("Server", id: "server-title") {
-                    setupCard {}
+                    ServerView(connection: connection)
                 }
             }
 
@@ -59,7 +60,11 @@ struct AppShell: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(spacing: 0) {
-            BrandHeader()
+            BrandHeader(
+                serverName: connection.status == .connected ? connection.savedEndpoint?.host : nil,
+                status: LocalizedStringKey(connection.savedEndpoint == nil && connection.status == .unconfigured
+                    ? "No server" : connection.status.title)
+            )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -82,14 +87,15 @@ struct AppShell: View {
 
     private func setupCard<Actions: View>(@ViewBuilder actions: () -> Actions) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("No server configured")
+            Text(connection.status.title)
                 .font(.headline)
                 .foregroundStyle(palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Deluge connection setup arrives in the next release.")
-                .font(.body)
-                .foregroundStyle(palette.secondaryText)
+            if connection.status == .unconfigured {
+                Text("Connect to Deluge Web to set up your server.")
+                    .foregroundStyle(palette.secondaryText)
+            }
 
             actions()
         }
@@ -159,11 +165,11 @@ struct AppShell: View {
 }
 
 #Preview("Unconfigured light") {
-    AppShell(appearance: .constant(.system))
+    AppShell(appearance: .constant(.system), connection: ConnectionStore())
         .preferredColorScheme(.light)
 }
 
 #Preview("Unconfigured dark") {
-    AppShell(appearance: .constant(.system))
+    AppShell(appearance: .constant(.system), connection: ConnectionStore())
         .preferredColorScheme(.dark)
 }

@@ -11,7 +11,7 @@ final class FloodlightUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No server configured"].exists)
         let shortcut = app.buttons["server-status-shortcut"]
         reveal(shortcut, in: app)
-        XCTAssertEqual(shortcut.label, "View Server status")
+        XCTAssertEqual(shortcut.label, "Set Up Server")
         XCTAssertGreaterThanOrEqual(shortcut.frame.height, 44)
         shortcut.tap()
         XCTAssertTrue(app.staticTexts["server-title"].exists)
@@ -22,6 +22,36 @@ final class FloodlightUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["torrents-title"].exists)
         app.tabBars.buttons["Server"].tap()
         XCTAssertTrue(app.staticTexts["server-title"].exists)
+    }
+
+    @MainActor
+    func testHTTPConfirmationCanBeCancelled() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Server"].tap()
+
+        let url = app.textFields["server-url"]
+        reveal(url, in: app)
+        url.tap()
+        url.typeText("http://example.local:8112/deluge")
+        let password = app.secureTextFields["server-password"]
+        reveal(password, in: app)
+        password.tap()
+        password.typeText("test-password")
+
+        let save = app.buttons["server-save-test"]
+        reveal(save, in: app)
+        save.tap()
+        let cancel = app.buttons["server-http-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["server-http-continue"].exists)
+        reveal(cancel, in: app)
+        cancel.tap()
+
+        XCTAssertFalse(cancel.exists)
+        XCTAssertEqual(url.value as? String, "http://example.local:8112/deluge")
+        XCTAssertFalse(app.buttons["server-forget"].exists)
     }
 
     @MainActor
