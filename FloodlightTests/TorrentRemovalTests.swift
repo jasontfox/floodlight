@@ -101,6 +101,28 @@ final class TorrentRemovalTests: XCTestCase {
         }
     }
 
+    func testQueuePollKeepsUnconfirmedRemovalReachableUntilExplicitRefresh() async throws {
+        let harness = try await Harness()
+        harness.submitRemoval = { _, _ in .unconfirmed }
+
+        harness.actions.remove(.deleteData, id: "selected", expectedScope: harness.scope)
+        try await idle(harness)
+        let absent = harness.result(state: nil)
+        await harness.queue.refresh { absent }
+
+        XCTAssertEqual(harness.queue.snapshot, absent)
+        XCTAssertEqual(Set(harness.queue.visibleTorrents.map(\.id)), ["other", "selected"])
+        XCTAssertEqual(harness.actions.removalFeedback(for: "selected"), .unconfirmed)
+        XCTAssertNil(harness.actions.removalNotice)
+
+        harness.snapshot = { absent }
+        harness.actions.refreshRemoval(id: "selected", expectedScope: harness.scope)
+        try await idle(harness)
+        XCTAssertEqual(harness.queue.visibleTorrents.map(\.id), ["other"])
+        XCTAssertEqual(harness.actions.removalNotice, .deletionUnconfirmed)
+        XCTAssertEqual(harness.removalAttempts, 1)
+    }
+
     func testUnsentAndRejectedDeletionNeverClaimDeletionWasRequested() async throws {
         for (outcome, feedback) in [
             (TorrentTransferOutcome.unsent("Busy"), TorrentTransferActions.RemovalFeedback.unsent("Busy")),
