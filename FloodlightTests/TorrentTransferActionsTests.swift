@@ -194,8 +194,8 @@ private final class Harness {
     private var revision = 1
     private(set) var attempts = 0
     private(set) var reads = 0
-    var submit: (TorrentTransferCommand, String) async throws -> TorrentTransferOutcome = { _, _ in .acknowledged }
-    var snapshot: () async throws -> TorrentSnapshot = { throw DelugeError.unreachable }
+    var submit: @MainActor (TorrentTransferCommand, String) async throws -> TorrentTransferOutcome = { _, _ in .acknowledged }
+    var snapshot: @MainActor () async throws -> TorrentSnapshot = { throw DelugeError.unreachable }
 
     lazy var actions = TorrentTransferActions(
         queue: queue,
