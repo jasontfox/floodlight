@@ -1,0 +1,19 @@
+# Shared Deluge connectivity
+
+Release 0.2.0 gives Floodlight one saved Deluge Web connection and a working Server screen. Torrents still shows a setup/status view. The next increment uses the same client to display its queue.
+
+## Client
+
+Use the OS network path and an ephemeral `URLSession` per connection profile. Add `NSLocalNetworkUsageDescription` and the local-network ATS exception. Accept explicit HTTP and HTTPS Web base URLs, including a port and optional reverse-proxy path. Default new entries to HTTPS. Reject URL credentials, query strings, fragments and redirects. Keep requests and Deluge’s session cookie within the configured endpoint. Show an unencrypted-password warning and require confirmation before the first HTTP login for a draft endpoint. [Apple local-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) · [Apple ATS](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)
+
+For HTTPS, send a password-free `auth.check_session` probe before login. Use system server trust by default. When a usable self-signed leaf is the only trust blocker, show the exact host and effective port plus the copyable SHA-256 fingerprint of the DER leaf. Tell the user to compare it with their server or administrator before trusting it. Retry with that exact fingerprint before sending credentials. A saved pin applies to every new TLS handshake for that host and port. Require fresh approval for a replaced eligible certificate. If the replacement is system-trusted, remove the saved connection and add it again to return to system trust. Other TLS failures stay errors. [Apple server trust](https://developer.apple.com/documentation/foundation/performing-manual-server-trust-authentication)
+
+Post JSON-RPC v1 to `/json` beneath the base URL. Log in using `auth.login`. Verify one configured daemon via `web.get_hosts`. Reuse it if connected or call `web.connect` and verify the resulting `web.connected` state. Never call `web.disconnect` when closing Floodlight’s session. Expose a typed snapshot through `web.update_ui` with torrent IDs, name, state, progress (0–100), download and upload in bytes per second, ETA in seconds when positive, and aggregate rates. Report Deluge RPC code 1 as session expiry after login and `connected: false` as daemon disconnected. A disconnected or malformed result is distinct from a successful empty queue. [Deluge Web API](https://deluge.readthedocs.io/en/deluge-2.2.0/reference/webapi.html) · [Server implementation](https://github.com/deluge-torrent/deluge/blob/deluge-2.2.0/deluge/ui/web/json_api.py)
+
+## Server screen
+
+Show the URL, a secure password field, **Save & Test**, a connection result, and **Forget connection** for a saved profile. Save only after a successful snapshot. Keep the URL draft and existing saved profile on failure. Store the URL, optional endpoint-bound pin and password as one device-local Keychain record. Closing or changing the saved connection drops its in-memory session. Report denied local-network access when the endpoint’s Network path confirms it, other reachability failures, certificate problems, rejected credentials, expired Web sessions, and daemon setup or connectivity separately. Give the next increment a saved-connection accessor and an on-demand snapshot read. Keep diagnostics free of addresses, contents, secrets, and raw server errors.
+
+## Release checks
+
+Read snapshots from the isolated Deluge 2.2.0 Docker instance over HTTP and a disposable HTTPS proxy. Cover certificate decline, saved approval, replacement, bad password, Web session expiry, and daemon disconnect. Verify persistence and forgetting across app relaunch. On the available iPhone, attempt the LAN hostname and IP checks and record any interaction still pending. Publish as version 0.2.0 build 2.
