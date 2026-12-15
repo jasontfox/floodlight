@@ -36,13 +36,13 @@ enum InspectorFormat {
         return (value / 100).formatted(.percent.precision(.fractionLength(0...1)))
     }
 
-    static func priority(_ value: Int?) -> String {
+    static func priority(_ value: Int?, isDirectory: Bool = true) -> String {
         switch value {
         case 0: "Skip"
         case 1: "Low"
         case 4: "Normal"
         case 7: "High"
-        case 9: "Mixed"
+        case 9 where isDirectory: "Mixed"
         case let value?: value.formatted()
         case nil: unavailable
         }
@@ -131,7 +131,7 @@ enum InspectorMetadata: Equatable {
 struct InspectorScalar {
     enum Format {
         case text, optionalText(String), bool, bytes, rate, percent, eta, ratio, decimal
-        case count, queue, date, duration, elapsed, limit, speedLimit, storageMode
+        case count, reportedCount, queue, date, duration, elapsed, limit, speedLimit, storageMode
 
         func render(_ value: TorrentJSON) -> String? {
             switch self {
@@ -170,6 +170,8 @@ struct InspectorScalar {
                 return Date(timeIntervalSince1970: seconds).formatted(date: .abbreviated, time: .shortened)
             case .count:
                 return value.inspectorNonnegativeInteger?.formatted()
+            case .reportedCount:
+                return value.inspectorInteger.map { $0 < 0 ? "Unknown" : $0.formatted() }
             case .limit:
                 return value.inspectorInteger.map { $0 < 0 ? "Unlimited" : $0.formatted() }
             case .speedLimit:
@@ -288,9 +290,9 @@ enum TorrentInspectorContent {
 
     static let peers: [InspectorScalar] = [
         .init("num_seeds", "Connected seeds", .count),
-        .init("total_seeds", "Reported seeds", .count),
+        .init("total_seeds", "Reported seeds", .reportedCount),
         .init("num_peers", "Connected peers", .count),
-        .init("total_peers", "Reported peers", .count),
+        .init("total_peers", "Reported peers", .reportedCount),
         .init("seeds_peers_ratio", "Seeds-to-peers ratio", .ratio)
     ]
 
@@ -397,13 +399,13 @@ struct InspectorFile: Identifiable, Equatable {
         return "\(children == nil ? "file" : "directory")-\(path)"
     }
 
-    static func webTree(_ result: TorrentJSON, originals: [Int: String]) -> [InspectorFile]? {
+    static func webTree(_ result: TorrentJSON) -> [InspectorFile]? {
         guard let root = result.inspectorObject, let contents = root["contents"]?.inspectorObject else { return nil }
-        return webChildren(contents, parentPath: "", originals: originals)
+        return webChildren(contents, parentPath: "")
     }
 
     private static func webChildren(
-        _ contents: [String: TorrentJSON], parentPath: String, originals: [Int: String]
+        _ contents: [String: TorrentJSON], parentPath: String
     ) -> [InspectorFile]? {
         var files: [InspectorFile] = []
         for name in contents.keys.sorted() {
@@ -416,20 +418,26 @@ struct InspectorFile: Identifiable, Equatable {
             switch raw["type"]?.inspectorString {
             case "dir":
                 guard let contents = raw["contents"]?.inspectorObject,
-                      let children = webChildren(contents, parentPath: path, originals: originals) else { return nil }
+                      let children = webChildren(contents, parentPath: path) else { return nil }
                 file.children = children
                 // Deluge Web reports 100 for directories whose files have no bytes.
                 if file.size == 0, raw["progress"]?.inspectorNumber == 100 { file.progress = 100 }
             case "file":
                 file.index = raw["index"]?.inspectorNonnegativeInteger.flatMap(Int.init(exactly:))
                 file.offset = raw["offset"]?.inspectorNonnegativeInteger
-                file.originalPath = file.index.flatMap { originals[$0] }
             default:
                 return nil
             }
             files.append(file)
         }
         return files
+    }
+
+    func addingOriginalPaths(_ paths: [Int: String]) -> InspectorFile {
+        var file = self
+        file.originalPath = index.flatMap { paths[$0] }
+        file.children = children?.map { $0.addingOriginalPaths(paths) }
+        return file
     }
 
     static func originalPaths(_ value: TorrentJSON?) -> [Int: String] {
