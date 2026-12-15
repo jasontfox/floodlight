@@ -40,6 +40,7 @@ final class ConnectionStore {
     private(set) var result: String?
     private(set) var confirmation: Confirmation?
     private(set) var isWorking = false
+    private(set) var profileRevision = 0
 
     private var saved: SavedConnection?
     private var client: DelugeClient?
@@ -117,6 +118,7 @@ final class ConnectionStore {
 
         let previous = client
         needsKeychainRead = false
+        if saved != nil { profileRevision += 1 }
         saved = nil
         client = nil
         draftURL = ""
@@ -156,22 +158,58 @@ final class ConnectionStore {
     }
 
     func recordSnapshot(load: () async throws -> TorrentSnapshot) async throws -> TorrentSnapshot {
+        try await recordRead(load: load)
+    }
+
+    func inspectTorrent(id: String, endpoint: URL, read: TorrentDetailRead) async throws -> TorrentJSON {
+        try Task.checkCancellation()
+        guard !isWorking, confirmation == nil else { throw StoreError.busy }
+        if needsKeychainRead {
+            try loadSavedConnection(publishStatus: false)
+        }
+        guard let saved, saved.endpoint.baseURL == endpoint else { throw CancellationError() }
+        let revision = profileRevision
+
+        return try await recordRead(isInspector: true) {
+            if client == nil {
+                let reopened = DelugeClient(endpoint: saved.endpoint, approvedFingerprint: saved.fingerprint)
+                do {
+                    try await reopened.connectForInspection(password: saved.password)
+                    try Task.checkCancellation()
+                    client = reopened
+                } catch {
+                    await reopened.close()
+                    throw error
+                }
+            }
+            guard let client else { throw StoreError.noConnection }
+            let value = try await client.inspectTorrent(id: id, read: read)
+            guard profileRevision == revision, savedEndpoint?.baseURL == endpoint else { throw CancellationError() }
+            return value
+        }
+    }
+
+    private func recordRead<Value>(isInspector: Bool = false, load: () async throws -> Value) async throws -> Value {
         try Task.checkCancellation()
         guard !isWorking, confirmation == nil else { throw StoreError.busy }
         isWorking = true
         defer { isWorking = false }
 
         do {
-            let snapshot = try await load()
+            let value = try await load()
             try Task.checkCancellation()
             status = .connected
             result = nil
-            return snapshot
+            return value
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
             switch error {
+            case DelugeError.methodUnavailable, DelugeError.responseTooLarge:
+                throw error
+            case DelugeError.unexpectedResponse where isInspector:
+                throw error
             case DelugeError.sessionExpired, DelugeError.daemonUnavailable,
                  DelugeError.certificateApproval, DelugeError.certificateRejected:
                 let previous = client
@@ -212,6 +250,7 @@ final class ConnectionStore {
         }
 
         let previous = client
+        if saved != profile { profileRevision += 1 }
         saved = profile
         client = candidate
         draftURL = endpoint.baseURL.absoluteString
@@ -221,7 +260,9 @@ final class ConnectionStore {
     }
 
     private func loadSavedConnection(publishStatus: Bool = true) throws {
-        saved = try SavedConnection.read()
+        let profile = try SavedConnection.read()
+        if saved != profile { profileRevision += 1 }
+        saved = profile
         needsKeychainRead = false
         if publishStatus || saved == nil {
             status = saved == nil ? .unconfigured : .saved
@@ -249,6 +290,10 @@ final class ConnectionStore {
             "Configure exactly one daemon in the Deluge Web connection manager."
         case DelugeError.daemonUnavailable:
             "Deluge Web is reachable, but its daemon is disconnected or unavailable."
+        case DelugeError.methodUnavailable:
+            "This read is unavailable on the Deluge Web server."
+        case DelugeError.responseTooLarge:
+            "Additional Fields exceeded the 32 MiB response limit."
         case DelugeError.certificateApproval:
             "Review the certificate in Server with Save & Test."
         case DelugeError.certificateRejected where pinned:
@@ -263,7 +308,7 @@ final class ConnectionStore {
     }
 }
 
-private struct SavedConnection: Codable {
+private struct SavedConnection: Codable, Equatable {
     let endpoint: DelugeEndpoint
     let fingerprint: String?
     let password: String
