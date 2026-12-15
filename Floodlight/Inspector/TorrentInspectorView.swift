@@ -1,0 +1,281 @@
+import SwiftUI
+
+struct TorrentInspectorView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .footnote) private var tabFontSize: CGFloat = 13
+    @State private var model: TorrentInspectorModel
+    @State private var presentation = InspectorPresentation()
+    @State private var selectedCategory: Category = .overview
+    @State private var expandedCategory: Category? = .overview
+
+    let isVisible: Bool
+    let didClose: () -> Void
+
+    private enum Category: String, CaseIterable {
+        case overview, files, trackers, peers, more
+
+        var title: String {
+            switch self {
+            case .overview: String(localized: "Overview")
+            case .files: String(localized: "Files")
+            case .trackers: String(localized: "Trackers")
+            case .peers: String(localized: "Peers")
+            case .more: String(localized: "More")
+            }
+        }
+
+        var section: InspectorSection? {
+            switch self {
+            case .overview: .overview
+            case .files: .files
+            case .trackers: .trackers
+            case .peers: .peers
+            case .more: nil
+            }
+        }
+    }
+
+    init(
+        connection: ConnectionStore,
+        torrent: TorrentStatus,
+        endpoint: URL,
+        isVisible: Bool,
+        didClose: @escaping () -> Void
+    ) {
+        _model = State(initialValue: TorrentInspectorModel(row: torrent, endpoint: endpoint, store: connection))
+        self.isVisible = isVisible
+        self.didClose = didClose
+    }
+
+    private var palette: BrandPalette { BrandPalette(scheme: scheme) }
+    private var active: Bool { isVisible && scenePhase == .active }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            navigationControls
+                .padding(.horizontal, 16)
+
+            if model.isRemoved {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        heading
+
+                        Text("Torrent no longer available")
+                            .font(.headline)
+                            .accessibilityIdentifier("inspector-removed")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                }
+            } else {
+                GeometryReader { geometry in
+                    if tabsFit(width: geometry.size.width - 32) {
+                        tabs
+                    } else {
+                        continuous
+                    }
+                }
+            }
+        }
+        .foregroundStyle(palette.primaryText)
+        .background(palette.background.ignoresSafeArea())
+        .onChange(of: active, initial: true) { _, isActive in
+            if isActive {
+                model.resume()
+            } else {
+                model.suspend()
+            }
+        }
+        .onDisappear {
+            model.suspend()
+        }
+    }
+
+    private var navigationControls: some View {
+        HStack {
+            Button(action: didClose) {
+                Label("Torrents", systemImage: "chevron.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("inspector-back")
+
+            Spacer()
+
+            if !model.isRemoved {
+                Button {
+                    model.refresh(.overview)
+                    if let section = selectedCategory.section, section != .overview {
+                        model.refresh(section)
+                    } else if selectedCategory == .more,
+                              let section = presentation.moreSection,
+                              section == .metadata || section == .pieces {
+                        model.refresh(section)
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Refresh torrent")
+                .accessibilityIdentifier("inspector-refresh")
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.accent)
+    }
+
+    private var heading: some View {
+        Text(model.name)
+            .font(.title.bold())
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("inspector-title")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            heading
+            TorrentInspectorSummary(model: model, palette: palette)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tabsFit(width: CGFloat) -> Bool {
+        guard !typeSize.isAccessibilitySize else { return false }
+        let font = UIFont.systemFont(ofSize: tabFontSize, weight: .semibold)
+        let labelsWidth = Category.allCases.reduce(CGFloat.zero) { width, category in
+            let titleWidth = (category.title as NSString).size(withAttributes: [.font: font]).width
+            return width + max(44, ceil(titleWidth) + 16)
+        }
+        return labelsWidth + 16 <= width
+    }
+
+    private var tabs: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            HStack(spacing: 2) {
+                ForEach(Category.allCases, id: \.self, content: tabButton)
+            }
+            .padding(4)
+            .background(palette.selectedControl, in: .rect(cornerRadius: 12))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(selectedCategory.title)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    categoryContent(selectedCategory)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 16)
+            }
+            .id(selectedCategory)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func tabButton(_ category: Category) -> some View {
+        let selected = category == selectedCategory
+        return Button {
+            if !selected {
+                show(category)
+            }
+        } label: {
+            Text(category.title)
+                .font(.system(size: tabFontSize, weight: .semibold))
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? palette.primaryText : palette.secondaryText)
+                .background(selected ? palette.surface : .clear, in: .rect(cornerRadius: 8))
+                .contentShape(.rect(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("inspector-tab-\(category.rawValue)")
+    }
+
+    private var continuous: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    header
+                    ForEach(Category.allCases, id: \.self) { category in
+                        continuousSection(category, proxy: proxy)
+                            .id(category)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+            .task {
+                if selectedCategory != .overview {
+                    proxy.scrollTo(selectedCategory, anchor: .top)
+                }
+            }
+        }
+    }
+
+    private func continuousSection(_ category: Category, proxy: ScrollViewProxy) -> some View {
+        let expanded = expandedCategory == category
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if expanded {
+                    expandedCategory = nil
+                } else {
+                    show(category)
+                    proxy.scrollTo(category, anchor: .top)
+                }
+            } label: {
+                HStack {
+                    Text(category.title)
+                        .font(.headline)
+                    Spacer(minLength: 12)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .background(palette.surface, in: .rect(cornerRadius: 10))
+                .contentShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("inspector-section-\(category.rawValue)")
+
+            if expanded {
+                categoryContent(category)
+            }
+        }
+    }
+
+    private func show(_ category: Category) {
+        selectedCategory = category
+        expandedCategory = category
+        if let section = category.section {
+            model.refresh(section)
+        } else if let section = presentation.moreSection, section == .metadata || section == .pieces {
+            model.refresh(section)
+        }
+    }
+
+    @ViewBuilder
+    private func categoryContent(_ category: Category) -> some View {
+        if let section = category.section {
+            TorrentInspectorSectionView(
+                model: model, presentation: presentation, section: section
+            )
+        } else {
+            TorrentInspectorMoreView(model: model, presentation: presentation)
+        }
+    }
+}
