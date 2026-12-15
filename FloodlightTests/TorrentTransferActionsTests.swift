@@ -15,13 +15,13 @@ final class TorrentTransferActionsTests: XCTestCase {
     @MainActor
     func testBusyHandoffAndDuplicateTapSubmitOnce() async throws {
         let harness = try await Harness()
-        harness.submit = { command, id in
+        harness.submit = { [unowned harness] command, id in
             XCTAssertEqual(command, .pause)
             XCTAssertEqual(id, "selected")
             if harness.attempts == 1 { throw ConnectionStore.StoreError.busy }
             return .acknowledged
         }
-        harness.snapshot = { harness.result(state: "Paused") }
+        harness.snapshot = { [unowned harness] in harness.result(state: "Paused") }
 
         harness.actions.perform(.pause, id: "selected")
         XCTAssertTrue(harness.actions.isRunning)
@@ -41,7 +41,7 @@ final class TorrentTransferActionsTests: XCTestCase {
     func testBusyExpiryRequiresRefreshWithoutReadingOrReplaying() async throws {
         let harness = try await Harness()
         harness.submit = { _, _ in throw ConnectionStore.StoreError.busy }
-        harness.snapshot = { harness.result(state: "Seeding") }
+        harness.snapshot = { [unowned harness] in harness.result(state: "Seeding") }
 
         harness.actions.perform(.pause, id: "selected")
         try await idle(harness, timeout: .seconds(16))
@@ -79,7 +79,7 @@ final class TorrentTransferActionsTests: XCTestCase {
             XCTAssertEqual(harness.actions.feedback(for: "selected"), feedback)
             XCTAssertEqual(harness.queue.snapshot, harness.result(state: "Seeding"))
 
-            harness.snapshot = { harness.result(state: "Seeding") }
+            harness.snapshot = { [unowned harness] in harness.result(state: "Seeding") }
             harness.actions.refresh(id: "selected")
             try await idle(harness)
             XCTAssertEqual(harness.attempts, 1)
@@ -94,7 +94,7 @@ final class TorrentTransferActionsTests: XCTestCase {
     func testAcknowledgedResumeRechecksUnchangedAndUsesQueuedResult() async throws {
         for eventual in ["Queued", "Paused"] {
             let harness = try await Harness(state: "Paused")
-            harness.snapshot = { harness.result(state: harness.reads == 1 ? "Paused" : eventual) }
+            harness.snapshot = { [unowned harness] in harness.result(state: harness.reads == 1 ? "Paused" : eventual) }
 
             harness.actions.perform(.resume, id: "selected")
             try await idle(harness)
@@ -117,7 +117,7 @@ final class TorrentTransferActionsTests: XCTestCase {
         XCTAssertEqual(harness.actions.feedback(for: "selected"), .refreshRequired)
         XCTAssertEqual(harness.queue.snapshot, harness.result(state: "Seeding"))
 
-        harness.snapshot = { harness.result(state: nil) }
+        harness.snapshot = { [unowned harness] in harness.result(state: nil) }
         harness.actions.refresh(id: "selected")
         try await idle(harness)
 
@@ -135,14 +135,39 @@ final class TorrentTransferActionsTests: XCTestCase {
         harness.actions.perform(.pause, id: "selected")
         try await wait { snapshot.isWaiting }
 
-        try harness.changeRevision()
+        harness.changeRevision()
+        let currentSnapshot = SuspendedSnapshot()
+        harness.snapshot = { await currentSnapshot.read() }
+        harness.actions.perform(.pause, id: "other", initialState: "Queued")
+        try await wait { currentSnapshot.isWaiting }
         snapshot.finish(with: harness.result(state: "Paused"))
-        try await idle(harness)
+        await Task.yield()
 
         XCTAssertNil(harness.queue.snapshot)
         XCTAssertNil(harness.actions.observation(for: "selected"))
         XCTAssertNil(harness.actions.feedback(for: "selected"))
-        XCTAssertNil(harness.actions.pendingID)
+        XCTAssertEqual(harness.actions.pendingID, "other")
+
+        currentSnapshot.finish(with: harness.result(state: "Seeding"))
+        try await idle(harness)
+        XCTAssertEqual(harness.actions.observation(for: "other")?.torrent?.state, "Seeding")
+        XCTAssertNil(harness.actions.observation(for: "selected"))
+    }
+
+    @MainActor
+    func testAcknowledgedRetryKeepsFirstSuccessfulSnapshot() async throws {
+        let harness = try await Harness(state: "Paused")
+        harness.snapshot = { [unowned harness] in
+            if harness.reads == 2 { throw DelugeError.unreachable }
+            return harness.result(state: "Paused")
+        }
+
+        harness.actions.perform(.resume, id: "selected")
+        try await idle(harness)
+
+        XCTAssertEqual(harness.reads, 2)
+        XCTAssertEqual(harness.actions.observation(for: "selected")?.torrent?.state, "Paused")
+        XCTAssertNil(harness.actions.feedback(for: "selected"))
     }
 
     @MainActor
@@ -193,7 +218,7 @@ private final class Harness {
         await queue.refresh { result(state: state) }
     }
 
-    func changeRevision() throws {
+    func changeRevision() {
         revision += 1
         queue.setEndpoint(endpoint, profileRevision: revision)
     }
