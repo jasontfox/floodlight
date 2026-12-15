@@ -18,23 +18,10 @@ struct AppShell: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Torrents", systemImage: "arrow.down.circle", value: .torrents) {
-                screen("Torrents", id: "torrents-title") {
-                    setupCard {
-                        Button {
-                            tab = .server
-                        } label: {
-                            Text(connection.savedEndpoint == nil ? "Set Up Server" : "View Server status")
-                                .font(.body.weight(.semibold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .frame(minHeight: 44)
-                                .foregroundStyle(palette.actionText)
-                                .background(palette.action, in: .rect(cornerRadius: 10))
-                                .contentShape(.rect(cornerRadius: 10))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("server-status-shortcut")
+            Tab("Torrents", systemImage: "list.bullet", value: .torrents) {
+                frame {
+                    TorrentQueueView(connection: connection, isVisible: tab == .torrents) {
+                        tab = .server
                     }
                 }
             }
@@ -59,13 +46,7 @@ struct AppShell: View {
         id: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(spacing: 0) {
-            BrandHeader(
-                serverName: connection.status == .connected ? connection.savedEndpoint?.host : nil,
-                status: LocalizedStringKey(connection.savedEndpoint == nil && connection.status == .unconfigured
-                    ? "No server" : connection.status.title)
-            )
-
+        frame {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(title)
@@ -80,33 +61,22 @@ struct AppShell: View {
                 .padding(16)
             }
         }
+    }
+
+    private func frame<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            BrandHeader(
+                serverName: connection.savedEndpoint?.host,
+                status: LocalizedStringKey(connection.savedEndpoint == nil && connection.status == .unconfigured
+                    ? "No server" : connection.status.title),
+                isConnected: connection.status == .connected
+            )
+
+            content()
+        }
         .background(palette.background.ignoresSafeArea())
         .toolbarBackground(palette.surface, for: .tabBar)
         .toolbarBackgroundVisibility(.visible, for: .tabBar)
-    }
-
-    private func setupCard<Actions: View>(@ViewBuilder actions: () -> Actions) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(connection.status.title)
-                .font(.headline)
-                .foregroundStyle(palette.primaryText)
-                .accessibilityAddTraits(.isHeader)
-
-            if connection.status == .unconfigured {
-                Text("Connect to Deluge Web to set up your server.")
-                    .foregroundStyle(palette.secondaryText)
-            }
-
-            actions()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: .rect(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(palette.border, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
     }
 
     private var appearancePicker: some View {
