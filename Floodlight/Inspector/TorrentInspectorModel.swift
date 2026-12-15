@@ -27,6 +27,8 @@ final class TorrentInspectorModel {
     private var pending: [InspectorSection] = []
     private var task: Task<Void, Never>?
     private var suspended = false
+    private var preserveTransferFields = false
+    private static let transferKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
 
     private(set) var isRemoved = false
     private(set) var files: [InspectorFile] = []
@@ -36,8 +38,8 @@ final class TorrentInspectorModel {
     private(set) var additional: [String: TorrentJSON]?
     private(set) var magnet: String?
 
-    convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore) {
-        let revision = store.profileRevision
+    convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore, profileRevision: Int? = nil) {
+        let revision = profileRevision ?? store.profileRevision
         self.init(row: row, endpoint: endpoint, read: { id, endpoint, read in
             try await store.inspectTorrent(id: id, endpoint: endpoint, read: read)
         }, matchesConnection: {
@@ -58,8 +60,7 @@ final class TorrentInspectorModel {
     }
 
     var state: String {
-        if !hasLoaded(.overview) { return row.state }
-        return raw["state"]?.inspectorText ?? InspectorFormat.unavailable
+        raw["state"]?.inspectorText ?? (hasLoaded(.overview) ? InspectorFormat.unavailable : row.state)
     }
 
     var progress: Double? {
@@ -109,6 +110,33 @@ final class TorrentInspectorModel {
         startReading()
     }
 
+    func applyTransferObservation(_ torrent: TorrentStatus?) {
+        guard matchesConnection() else { return }
+
+        if let torrent {
+            guard torrent.id == hash else { return }
+            let wasSuspended = suspended
+            suspend()
+            suspended = wasSuspended
+            isRemoved = false
+            raw["name"] = .string(torrent.name)
+            raw["state"] = .string(torrent.state)
+            raw["progress"] = .number(torrent.progress)
+            raw["download_payload_rate"] = torrent.downloadRate.map { .integer(Int64($0)) }
+            raw["upload_payload_rate"] = torrent.uploadRate.map { .integer(Int64($0)) }
+            raw["eta"] = torrent.eta.map { .integer(Int64($0)) }
+            preserveTransferFields = true
+            pending.removeAll { $0 == .overview }
+            pending.insert(.overview, at: 0)
+            loadStates[.overview] = .loading
+            startReading()
+        } else {
+            suspend()
+            pending.removeAll()
+            isRemoved = true
+        }
+    }
+
     func suspend() {
         suspended = true
         task?.cancel()
@@ -123,7 +151,7 @@ final class TorrentInspectorModel {
     }
 
     private func startReading() {
-        guard task == nil, !suspended, !pending.isEmpty, matchesConnection() else { return }
+        guard task == nil, !suspended, !isRemoved, !pending.isEmpty, matchesConnection() else { return }
         task = Task { [weak self] in
             await self?.drain()
         }
@@ -170,7 +198,11 @@ final class TorrentInspectorModel {
         switch section {
         case .overview:
             let keys = TorrentInspectorContent.overviewKeys
-            replaceScalars(in: keys, with: try await status(keys))
+            let values = try await status(keys)
+            try checkCurrent()
+            let updated = preserveTransferFields ? keys.filter { !Self.transferKeys.contains($0) } : keys
+            replaceScalars(in: updated, with: values)
+            preserveTransferFields = false
         case .storage, .options:
             let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.fields(for: section))
             replaceScalars(in: keys, with: try await status(keys))
