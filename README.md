@@ -13,7 +13,7 @@ List simulator destinations, then run the tests with a simulator ID from that li
 ```sh
 xcodebuild -scheme Floodlight -showdestinations
 xcodebuild -scheme Floodlight -destination 'platform=iOS Simulator,id=<simulator-id>' \
-  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+  -parallel-testing-enabled NO test
 ```
 
 See the [design reference](DESIGN.md) for the visual treatment and [Contributing](CONTRIBUTING.md) for the development, release, and test workflow.
