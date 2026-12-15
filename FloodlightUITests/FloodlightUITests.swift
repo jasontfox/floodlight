@@ -18,6 +18,13 @@ final class FloodlightUITests: XCTestCase {
 
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["settings-title"].exists)
+        XCTAssertTrue(app.staticTexts["About"].exists)
+        XCTAssertTrue(app.staticTexts["Version"].exists)
+        XCTAssertEqual(app.staticTexts["about-version"].label, "0.3.1")
+        let github = app.descendants(matching: .any)["about-github"]
+        reveal(github, in: app)
+        XCTAssertEqual(github.label, "GitHub")
+        XCTAssertGreaterThanOrEqual(github.frame.height, 44)
         app.tabBars.buttons["Torrents"].tap()
         XCTAssertTrue(app.staticTexts["torrents-title"].exists)
         app.tabBars.buttons["Server"].tap()
