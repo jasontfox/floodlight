@@ -39,6 +39,136 @@ final class TorrentAddTests: XCTestCase {
         }
     }
 
+    func testMetainfoPreviewReadsOnlyRootInfoName() {
+        let name = "Café.Title"
+        let encoded = "d4:info" + "d4:name\(name.utf8.count):\(name)5:filesld4:name5:wrong6:lengthi42eeee"
+            + "7:comment15:4:name7:ignored4:name5:wronge"
+        let bytes = Data(encoded.utf8)
+        let source = TorrentAddSource.file(name: "Fixture.torrent", data: bytes)
+        XCTAssertEqual(source.previewName, name)
+        XCTAssertEqual(source.validated, .file(name: "Fixture.torrent", data: bytes))
+    }
+
+    func testCorruptOrOversizedMetainfoStillUsesExistingAddValidation() {
+        let nested = String(repeating: "l", count: 32) + "1:x" + String(repeating: "e", count: 32)
+        let malformed = [
+            "d4:infod4:name999999999999999999999:aee",
+            "d4:infod4:name01:aee",
+            "d4:infod4:name1:a4:name1:bee",
+            "d4:infod4:name1:ae4:test\(nested)e",
+            "d4:infod4:name1:ae4:testi-0ee",
+            "d4:infod4:name1:ae",
+            "d4:infod4:name1:aeeextra"
+        ].map { Data($0.utf8) }
+        let invalidUTF8 = Data("d4:infod4:name1:".utf8) + Data([0xff]) + Data("ee".utf8)
+        for data in malformed + [invalidUTF8] {
+            let source = TorrentAddSource.file(name: "Fixture.torrent", data: data)
+            XCTAssertNil(source.previewName, String(decoding: data, as: UTF8.self))
+            XCTAssertTrue(source.isValid)
+        }
+        let overLimit = Data(repeating: 0, count: TorrentAddSource.maximumFileSize + 1)
+        XCTAssertNil(TorrentAddSource.file(name: "Fixture.torrent", data: overLimit).previewName)
+    }
+
+    func testPreviewNamesEnforceCharacterAndByteBounds() throws {
+        let magnet = "magnet:?xt=urn:btih:\(id)"
+        let named = try XCTUnwrap(TorrentAddSource.link(magnet + "&dn=Caf%C3%A9%20Title"))
+        XCTAssertEqual(named.previewName, "Café Title")
+        XCTAssertNil(TorrentAddSource.link(magnet)?.previewName)
+        XCTAssertNil(TorrentAddSource.link(magnet + "&dn=%0AName")?.previewName)
+        XCTAssertNil(TorrentAddSource.link(url + "?dn=Name")?.previewName)
+
+        for name in [" ", "Name\n", String(repeating: "a", count: 513),
+                     String(repeating: "👩‍👩‍👧‍👦", count: 100)] {
+            let data = Data("d4:infod4:name\(name.utf8.count):\(name)ee".utf8)
+            XCTAssertNil(TorrentAddSource.file(name: "Fixture.torrent", data: data).previewName)
+        }
+    }
+
+    @MainActor
+    func testFilePreviewUsesOriginalWithoutImprovementAndPreservesSelectionWhenReopeningPicker() async throws {
+        let (scope, queue) = try makeQueue()
+        var suggested: [String] = []
+        let model = makeModel(scope, queue, submit: { _, _ in .duplicate }, snapshot: {
+            throw FixtureError.failed
+        }, suggestTitle: {
+            suggested.append($0)
+            return nil
+        })
+        model.selectFile()
+        model.setFile(name: "Fixture.torrent", data: Data("d4:infod4:name4:Nameee".utf8))
+        let request = model.titlePreviewRequest
+        XCTAssertTrue(model.canSubmit)
+        XCTAssertEqual(model.titlePreview, .preparing(original: "Name"))
+        XCTAssertFalse(model.usesOriginalTitle)
+        await model.prepareTitlePreview(for: request)
+        XCTAssertEqual(model.titlePreview, .ready(original: "Name", converted: nil))
+        XCTAssertTrue(model.usesOriginalTitle)
+        model.selectFile()
+        XCTAssertEqual(model.titlePreviewRequest, request)
+        XCTAssertTrue(model.usesOriginalTitle)
+        await model.prepareTitlePreview(for: request)
+        XCTAssertEqual(suggested, ["Name"])
+    }
+
+    @MainActor
+    func testMagnetEditsInvalidateOnlyDifferentValidatedSources() async throws {
+        let (scope, queue) = try makeQueue()
+        var suggested: [String] = []
+        let model = makeModel(scope, queue, submit: { _, _ in .duplicate }, snapshot: {
+            throw FixtureError.failed
+        }, suggestTitle: {
+            suggested.append($0)
+            return "Converted"
+        })
+        model.link = "broken"
+        let invalid = model.titlePreviewRequest
+        model.link = "still broken"
+        XCTAssertEqual(model.titlePreviewRequest, invalid)
+        XCTAssertFalse(model.hasTitleSource)
+
+        let magnet = "magnet:?xt=urn:btih:\(id)&dn="
+        model.link = magnet + "First"
+        let first = model.titlePreviewRequest
+        model.chooseOriginalTitle(true)
+        model.link = " \(magnet)First\n"
+        XCTAssertEqual(model.titlePreviewRequest, first)
+        XCTAssertTrue(model.usesOriginalTitle)
+        model.link = magnet + "Second"
+        let second = model.titlePreviewRequest
+        XCTAssertNotEqual(second, first)
+        XCTAssertFalse(model.usesOriginalTitle)
+        await model.prepareTitlePreview(for: first)
+        await model.prepareTitlePreview(for: second)
+        XCTAssertEqual(suggested, ["Second"])
+        XCTAssertEqual(model.titlePreview, .ready(original: "Second", converted: "Converted"))
+    }
+
+    @MainActor
+    func testLateSuggestionCannotPublishAfterSourceChangeOrDismissal() async throws {
+        let (scope, queue) = try makeQueue()
+        var duringSuggestion: () -> Void = {}
+        let model = makeModel(scope, queue, submit: { _, _ in .duplicate }, snapshot: {
+            throw FixtureError.failed
+        }, suggestTitle: { _ in
+            duringSuggestion()
+            return "Stale"
+        })
+        model.selectFile()
+        model.setFile(name: "First.torrent", data: Data("d4:infod4:name5:Firstee".utf8))
+        duringSuggestion = {
+            model.setFile(name: "Second.torrent", data: Data("d4:infod4:name6:Secondee".utf8))
+        }
+        await model.prepareTitlePreview(for: model.titlePreviewRequest)
+        XCTAssertEqual(model.titlePreview, .preparing(original: "Second"))
+
+        duringSuggestion = { model.cancelTitlePreview() }
+        let second = model.titlePreviewRequest
+        await model.prepareTitlePreview(for: second)
+        XCTAssertNotEqual(model.titlePreviewRequest, second)
+        XCTAssertEqual(model.titlePreview, .preparing(original: "Second"))
+    }
+
     @MainActor
     func testConfirmedAddRefreshesQueueAndSelectsVisibleFilter() async throws {
         let (scope, queue) = try makeQueue()
@@ -214,11 +344,13 @@ final class TorrentAddTests: XCTestCase {
         _ scope: TorrentTransferActions.Scope,
         _ queue: TorrentQueueModel,
         submit: @escaping (TorrentAddSource, String?) async throws -> TorrentAddOutcome,
-        snapshot: @escaping () async throws -> TorrentSnapshot
+        snapshot: @escaping () async throws -> TorrentSnapshot,
+        suggestTitle: @escaping (String) async throws -> String? = { _ in nil }
     ) -> TorrentAddModel {
         let model = TorrentAddModel(
             scope: scope, queue: queue, matchesScope: { queue.matches(scope) },
-            submit: submit, snapshot: snapshot, readDefault: { "/downloads" }, readFolders: { _ in [] }
+            submit: submit, snapshot: snapshot, readDefault: { "/downloads" }, readFolders: { _ in [] },
+            suggestTitle: suggestTitle
         )
         model.selectLink()
         model.link = url
