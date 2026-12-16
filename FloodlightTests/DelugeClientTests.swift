@@ -33,7 +33,7 @@ final class DelugeClientTests: XCTestCase {
                 "stats": ["download_rate": 2048, "upload_rate": 128],
                 "torrents": ["torrent-id": [
                     "name": "example", "state": "Future State", "progress": 75.5,
-                    "download_payload_rate": 1024, "upload_payload_rate": 64, "eta": 7
+                    "download_payload_rate": 1024, "upload_payload_rate": 64, "eta": 7, "num_files": 2
                 ]]
             ])
         ])
@@ -48,7 +48,35 @@ final class DelugeClientTests: XCTestCase {
         XCTAssertEqual(torrent.downloadRate, 1024)
         XCTAssertEqual(torrent.uploadRate, 64)
         XCTAssertEqual(torrent.eta, 7)
+        XCTAssertEqual(torrent.fileCount, 2)
         await client.close()
+        script.assertFinished()
+    }
+
+    func testToleratesUnavailableFileCountsInIndividualSnapshotRows() async throws {
+        let counts: [(String, Any?)] = [
+            ("missing", nil), ("null", NSNull()), ("string", "1"), ("negative", -1),
+            ("boolean", true), ("fraction", 1.5), ("zero", 0), ("positive", 1)
+        ]
+        let rows: [String: [String: Any]] = Dictionary(uniqueKeysWithValues: counts.map { id, count in
+            var row: [String: Any] = ["name": id, "state": "Downloading", "progress": 0]
+            row["num_files"] = count
+            return (id, row)
+        })
+        let (client, script) = try mock(connected + [
+            .init("web.update_ui", result: ["connected": true, "torrents": rows])
+        ])
+
+        let snapshot = try await client.connect(password: "test-password")
+        XCTAssertEqual(snapshot.torrents.count, counts.count)
+        for row in snapshot.torrents {
+            let expected: Int? = switch row.id {
+            case "zero": 0
+            case "positive": 1
+            default: nil
+            }
+            XCTAssertEqual(row.fileCount, expected, row.id)
+        }
         script.assertFinished()
     }
 
@@ -98,7 +126,7 @@ final class DelugeClientTests: XCTestCase {
     }
 
     func testInspectorReadsUseSelectedIDAndKeepQueueKeysCompact() async throws {
-        let queueKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
+        let queueKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta", "num_files"]
         let keys = ["hash", "name"]
         let (client, script) = try mock(connected + [
             .init("web.update_ui", params: [queueKeys, [:]],

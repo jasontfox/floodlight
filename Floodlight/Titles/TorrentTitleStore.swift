@@ -27,6 +27,8 @@ final class TorrentTitleStore {
     private var documents: [String: Document] = [:]
     private var directoryUnreadable = false
     private var unreadableEndpoints: Set<String> = []
+    @ObservationIgnored private(set) var writeRevision = 0
+    @ObservationIgnored private var keyRevisions: [Key: Int] = [:]
 
     init(directory: URL? = nil) {
         self.directory = directory ?? URL.applicationSupportDirectory.appending(path: "FriendlyTitles")
@@ -42,11 +44,21 @@ final class TorrentTitleStore {
         return documents[key.endpoint]?.titles[key.id]?[key.original]
     }
 
+    func wasChanged(_ key: Key, after revision: Int) -> Bool {
+        (keyRevisions[key] ?? 0) > revision
+    }
+
     func set(_ title: String?, for key: Key) throws {
         guard !directoryUnreadable else { throw StoreError.unreadableDirectory }
         guard !unreadableEndpoints.contains(key.endpoint) else { throw StoreError.unreadableDocument }
-        guard title != nil || documents[key.endpoint]?.titles[key.id]?[key.original] != nil else { return }
+        if title != nil || documents[key.endpoint]?.titles[key.id]?[key.original] != nil {
+            try write(title, for: key)
+        }
+        writeRevision += 1
+        keyRevisions[key] = writeRevision
+    }
 
+    private func write(_ title: String?, for key: Key) throws {
         var updated = documents[key.endpoint] ?? Document()
         var titles = updated.titles[key.id] ?? [:]
         titles[key.original] = title

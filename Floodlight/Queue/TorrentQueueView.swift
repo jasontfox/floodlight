@@ -58,6 +58,15 @@ struct TorrentQueueView: View {
                     }
                 }
 
+                if model.titleSaveFailed, let currentScope, model.matches(currentScope) {
+                    statusCard("Could not save the display title", id: "queue-title-save-error") {
+                        Button("Dismiss", action: model.dismissTitleSaveFailure)
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("queue-title-save-error-dismiss")
+                    }
+                }
+
                 if context.endpoint == nil {
                     statusCard(LocalizedStringKey(connection.status.title), id: "queue-setup") {
                         Text(connection.result ?? "Connect to Deluge Web to set up your server.")

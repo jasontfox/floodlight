@@ -6,6 +6,7 @@ struct TorrentAddView: View {
         case submit, checkQueue
     }
 
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: TorrentAddModel
     let finish: (TorrentAddModel.QueueNotice) -> Void
@@ -16,33 +17,36 @@ struct TorrentAddView: View {
     @State private var browseRequest: UUID?
     @State private var operation: Operation?
 
+    private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var busy: Bool { operation != nil || model.isRunning }
 
     var body: some View {
         NavigationStack {
-            Form {
-                sourceSection
-                    .disabled(!model.canEdit || busy || selectedFile != nil)
-                locationSection
-                    .disabled(!model.canEdit || busy)
-                Section {
+            ScrollViewReader { scroll in
+                Form {
+                    sourceSection
+                        .disabled(!model.canEdit || busy || selectedFile != nil)
+                    titleSection
+                        .disabled(!model.hasTitleSource || !model.canEdit || busy || selectedFile != nil)
+                    locationSection
+                        .disabled(!model.canEdit || busy)
                     if let feedback = model.feedback {
-                        Text(feedback)
-                            .accessibilityIdentifier("add-feedback")
-                    }
-                    if busy {
-                        ProgressView(operation == .checkQueue ? "Checking the queue…" : "Adding torrent…")
-                    }
-                    if model.requiresQueueCheck {
-                        Button("Check Queue") { operation = .checkQueue }
-                            .disabled(busy)
-                            .accessibilityIdentifier("add-check-queue")
-                    } else {
-                        Button("Add Torrent") { operation = .submit }
-                            .disabled(!model.canSubmit || busy || selectedFile != nil)
-                            .accessibilityIdentifier("add-submit")
+                        Section {
+                            Text(feedback)
+                                .accessibilityIdentifier("add-feedback")
+                                .id("add-feedback")
+                        }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .onChange(of: model.feedback) { _, feedback in
+                    if feedback != nil { scroll.scrollTo("add-feedback", anchor: .bottom) }
+                }
+            }
+            .background(palette.background.ignoresSafeArea())
+            .foregroundStyle(palette.primaryText)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                submissionControls
             }
             .navigationTitle("Add Torrent")
             .navigationBarTitleDisplayMode(.inline)
@@ -54,6 +58,7 @@ struct TorrentAddView: View {
                 }
             }
         }
+        .tint(palette.accent)
         .interactiveDismissDisabled(busy)
         .fileImporter(
             isPresented: $showsImporter,
@@ -74,6 +79,10 @@ struct TorrentAddView: View {
             await model.importFile(selectedFile)
             self.selectedFile = nil
         }
+        .task(id: model.titlePreviewRequest) { [request = model.titlePreviewRequest] in
+            await model.prepareTitlePreview(for: request)
+        }
+        .onDisappear { model.cancelTitlePreview() }
         .task(id: defaultRequest) {
             await model.loadDefault()
         }
@@ -92,9 +101,159 @@ struct TorrentAddView: View {
         }
     }
 
+    private var submissionControls: some View {
+        VStack(spacing: 8) {
+            Divider()
+            if busy {
+                ProgressView(operation == .checkQueue ? "Checking the queue…" : "Adding torrent…")
+            }
+            if model.requiresQueueCheck {
+                Button {
+                    operation = .checkQueue
+                } label: {
+                    submissionLabel("Check Queue")
+                }
+                .buttonStyle(.bordered)
+                .disabled(busy)
+                .accessibilityIdentifier("add-check-queue")
+            } else {
+                Button {
+                    operation = .submit
+                } label: {
+                    submissionLabel("Add Torrent")
+                        .foregroundStyle(palette.actionText)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.action)
+                .disabled(!model.canSubmit || busy || selectedFile != nil)
+                .accessibilityIdentifier("add-submit")
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background(palette.background)
+    }
+
+    private func submissionLabel(_ label: LocalizedStringKey) -> some View {
+        Text(label)
+            .font(.headline)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44)
+    }
+
+    private var titleSection: some View {
+        card("Display title") {
+            VStack(spacing: 8) {
+                titleChoice("Use converted", original: false, id: "add-title-converted") {
+                    if !model.hasTitleSource {
+                        Text("Choose a file or enter a link to preview the title.")
+                    } else {
+                        switch model.titlePreview {
+                        case .waitingForName:
+                            Text("The name will appear after Deluge reads the metadata.")
+                        case .preparing:
+                            ProgressView("Preparing title…")
+                        case .ready(_, let converted):
+                            if let converted {
+                                Text(verbatim: converted)
+                                    .font(.headline)
+                                    .foregroundStyle(palette.primaryText)
+                            } else {
+                                Text("No title suggestion found.")
+                            }
+                        }
+                    }
+                }
+                .disabled(!canChooseConvertedTitle)
+
+                titleChoice("Use original", original: true, id: "add-title-original") {
+                    switch model.titlePreview {
+                    case .waitingForName:
+                        EmptyView()
+                    case .preparing(let original), .ready(let original, _):
+                        Text(verbatim: original)
+                            .foregroundStyle(palette.primaryText)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("add-title-preview")
+        }
+    }
+
+    private var canChooseConvertedTitle: Bool {
+        if case .ready(_, nil) = model.titlePreview { return false }
+        return true
+    }
+
+    private func titleChoice<Detail: View>(
+        _ title: LocalizedStringKey,
+        original: Bool,
+        id: String,
+        @ViewBuilder detail: () -> Detail
+    ) -> some View {
+        let selected = model.hasTitleSource && model.usesOriginalTitle == original
+        return Button {
+            model.chooseOriginalTitle(original)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? palette.accent : palette.secondaryText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).fontWeight(.semibold)
+                    detail()
+                }
+                .font(.subheadline)
+                .foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(selected ? palette.selectedControl : palette.surface, in: .rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(selected ? palette.accent : palette.border)
+            }
+            .contentShape(.rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
+    private func card<Content: View>(
+        _ title: LocalizedStringKey,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.secondaryText)
+                    .accessibilityAddTraits(.isHeader)
+                content()
+            }
+            .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(palette.surface, in: .rect(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(palette.border)
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+        }
+        .listSectionSpacing(12)
+    }
+
     private var sourceSection: some View {
-        Section("Source") {
-            Button("Choose .torrent File") {
+        card("Source") {
+            sourceButton(model.fileName == nil ? "Choose .torrent File" : "Change file") {
                 model.selectFile()
                 showsImporter = true
             }
@@ -102,7 +261,7 @@ struct TorrentAddView: View {
             .accessibilityIdentifier("add-source-file")
             .accessibilityAddTraits(model.usesFile ? .isSelected : [])
 
-            Button("URL or magnet link") { model.selectLink() }
+            sourceButton("URL or magnet link") { model.selectLink() }
                 .disabled(model.isReadingFile)
                 .accessibilityIdentifier("add-source-link")
                 .accessibilityAddTraits(model.usesLink ? .isSelected : [])
@@ -140,8 +299,19 @@ struct TorrentAddView: View {
         }
     }
 
+    private func sourceButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+    }
+
     private var locationSection: some View {
-        Section("Download Location") {
+        card("Download location") {
             locationChoice("Server Default", custom: false, id: "add-location-default")
             if let location = model.defaultLocation {
                 Text(location)
