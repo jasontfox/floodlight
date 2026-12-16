@@ -170,6 +170,30 @@ final class TorrentAddTests: XCTestCase {
     }
 
     @MainActor
+    func testOriginalChoiceClearsTitleOnlyForConfirmedAddAndBeforeRefresh() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let titles = TorrentTitleStore(directory: directory)
+        let (scope, queue) = try makeQueue(friendlyTitles: titles)
+        let key = TorrentTitleStore.key(endpoint: scope.endpoint, id: id, original: "Fixture")
+        let snapshot = makeSnapshot(state: "Seeding", fileCount: 1)
+        for outcome: TorrentAddOutcome in [.duplicate, .rejected("Fixture rejected"), .unconfirmed, .added(id)] {
+            try titles.set("Saved title", for: key)
+            let model = makeModel(scope, queue, submit: { _, _ in outcome }, snapshot: { snapshot })
+            model.chooseOriginalTitle(true)
+            let notice = await model.submit()
+            if outcome == .added(id) {
+                XCTAssertEqual(notice, .added)
+                XCTAssertNil(titles.title(for: key))
+            } else {
+                XCTAssertNil(notice)
+                XCTAssertTrue(queue.applyTransferSnapshot(snapshot, scope: scope))
+                XCTAssertEqual(titles.title(for: key), "Saved title")
+            }
+        }
+    }
+
+    @MainActor
     func testConfirmedAddRefreshesQueueAndSelectsVisibleFilter() async throws {
         let (scope, queue) = try makeQueue()
         for (state, expectedFilter) in [("Seeding", TorrentFilter.all), ("Paused", .paused)] {
@@ -324,18 +348,20 @@ final class TorrentAddTests: XCTestCase {
     private let url = "https://example.test/source.torrent"
 
     @MainActor
-    private func makeQueue() throws -> (TorrentTransferActions.Scope, TorrentQueueModel) {
+    private func makeQueue(
+        friendlyTitles: TorrentTitleStore? = nil
+    ) throws -> (TorrentTransferActions.Scope, TorrentQueueModel) {
         let endpoint = try DelugeEndpoint("http://example.test")
         let scope = TorrentTransferActions.Scope(endpoint: endpoint.baseURL, profileRevision: 1)
-        let queue = TorrentQueueModel()
+        let queue = TorrentQueueModel(friendlyTitles: friendlyTitles)
         queue.setEndpoint(endpoint, profileRevision: scope.profileRevision)
         return (scope, queue)
     }
 
-    private func makeSnapshot(state: String) -> TorrentSnapshot {
+    private func makeSnapshot(state: String, fileCount: Int? = nil) -> TorrentSnapshot {
         TorrentSnapshot(torrents: [
             TorrentStatus(id: id, name: "Fixture", state: state, progress: 0,
-                          downloadRate: nil, uploadRate: nil, eta: nil)
+                          downloadRate: nil, uploadRate: nil, eta: nil, fileCount: fileCount)
         ], downloadRate: nil, uploadRate: nil)
     }
 
