@@ -14,11 +14,21 @@ final class TorrentInspectorModel {
         case removed, malformed
     }
 
+    struct TitleScope: Equatable {
+        let key: TorrentTitleStore.Key
+        fileprivate let revision: Int
+    }
+
+    enum TitleSaveError: Error {
+        case storage
+    }
+
     let hash: String
     let endpoint: URL
     private let row: TorrentStatus
     private let readTorrent: Read
     private let matchesConnection: () -> Bool
+    private let friendlyTitles: TorrentTitleStore?
 
     private var raw: [String: TorrentJSON] = [:]
     private var loadStates: [InspectorSection: InspectorLoadState] = [:]
@@ -30,9 +40,14 @@ final class TorrentInspectorModel {
     private var preserveTransferFields = false
     private var lastDownloadLocation: String?
     private var storageMetadata: Bool?
+    private var titleRevision = 0
     private static let transferKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
 
-    private(set) var isRemoved = false
+    private(set) var isRemoved = false {
+        didSet {
+            if isRemoved != oldValue { titleRevision += 1 }
+        }
+    }
     private(set) var files: [InspectorFile] = []
     private(set) var trackers: [InspectorTracker] = []
     private(set) var peers: [InspectorPeer] = []
@@ -42,19 +57,39 @@ final class TorrentInspectorModel {
 
     convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore, profileRevision: Int? = nil) {
         let revision = profileRevision ?? store.profileRevision
-        self.init(row: row, endpoint: endpoint, read: { id, endpoint, read in
+        self.init(row: row, endpoint: endpoint, friendlyTitles: store.friendlyTitles, read: { id, endpoint, read in
             try await store.inspectTorrent(id: id, endpoint: endpoint, read: read)
         }, matchesConnection: {
             store.savedEndpoint?.baseURL == endpoint && store.profileRevision == revision
         })
     }
 
-    init(row: TorrentStatus, endpoint: URL, read: @escaping Read, matchesConnection: @escaping () -> Bool = { true }) {
+    init(
+        row: TorrentStatus,
+        endpoint: URL,
+        friendlyTitles: TorrentTitleStore? = nil,
+        read: @escaping Read,
+        matchesConnection: @escaping () -> Bool = { true }
+    ) {
         self.row = row
         hash = row.id
         self.endpoint = endpoint
         readTorrent = read
         self.matchesConnection = matchesConnection
+        self.friendlyTitles = friendlyTitles
+    }
+
+    var originalName: String { raw["name"]?.inspectorString ?? row.name }
+
+    var titleScope: TitleScope? {
+        guard !isRemoved, matchesConnection() else { return nil }
+        let key = TorrentTitleStore.key(endpoint: endpoint, id: hash, original: originalName)
+        return TitleScope(key: key, revision: titleRevision)
+    }
+
+    var friendlyTitle: String? {
+        guard let titleScope else { return nil }
+        return friendlyTitles?.title(for: titleScope.key)
     }
 
     var name: String {
@@ -131,7 +166,7 @@ final class TorrentInspectorModel {
             suspend()
             suspended = wasSuspended
             isRemoved = false
-            raw["name"] = .string(torrent.name)
+            replaceName(with: .string(torrent.name))
             raw["state"] = .string(torrent.state)
             raw["progress"] = .number(torrent.progress)
             raw["download_payload_rate"] = torrent.downloadRate.map { .integer(Int64($0)) }
@@ -165,6 +200,55 @@ final class TorrentInspectorModel {
             lastDownloadLocation = location
         }
         storageMetadata = status.hasMetadata
+    }
+
+    func approveTitle(
+        _ title: String, for scope: TitleScope, isPresented: () -> Bool = { true }
+    ) async throws -> Bool {
+        try checkTitleScope(scope)
+        let original = originalName
+        let values: [String: TorrentJSON]
+        do {
+            values = try await status(["hash", "name"])
+        } catch ReadError.removed {
+            try checkTitleScope(scope)
+            guard isPresented() else { throw CancellationError() }
+            applyTransferObservation(nil)
+            return false
+        }
+        try checkTitleScope(scope)
+        guard isPresented() else { throw CancellationError() }
+        guard let returnedHash = values["hash"]?.inspectorString,
+              returnedHash.caseInsensitiveCompare(hash) == .orderedSame,
+              let returnedName = values["name"]?.inspectorString else {
+            throw ReadError.malformed
+        }
+        guard returnedName.utf8.elementsEqual(original.utf8) else {
+            replaceName(with: .string(returnedName))
+            refresh(.overview)
+            return false
+        }
+        try writeTitle(title, for: scope.key)
+        return true
+    }
+
+    func clearTitle(for scope: TitleScope) throws {
+        try checkTitleScope(scope)
+        try writeTitle(nil, for: scope.key)
+    }
+
+    private func checkTitleScope(_ scope: TitleScope) throws {
+        try checkCurrent()
+        guard !suspended, titleScope == scope else { throw CancellationError() }
+    }
+
+    private func writeTitle(_ title: String?, for key: TorrentTitleStore.Key) throws {
+        guard let friendlyTitles else { throw TitleSaveError.storage }
+        do {
+            try friendlyTitles.set(title, for: key)
+        } catch {
+            throw TitleSaveError.storage
+        }
     }
 
     func suspend() {
@@ -320,7 +404,19 @@ final class TorrentInspectorModel {
     }
 
     private func replaceScalars(in keys: [String], with values: [String: TorrentJSON]) {
-        for key in keys { raw[key] = values[key] }
+        for key in keys {
+            if key == "name" {
+                replaceName(with: values[key])
+            } else {
+                raw[key] = values[key]
+            }
+        }
+    }
+
+    private func replaceName(with value: TorrentJSON?) {
+        let previous = originalName
+        raw["name"] = value
+        if !previous.utf8.elementsEqual(originalName.utf8) { titleRevision += 1 }
     }
 
     private func status(_ keys: [String]) async throws -> [String: TorrentJSON] {

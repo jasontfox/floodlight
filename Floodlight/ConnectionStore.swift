@@ -46,9 +46,12 @@ final class ConnectionStore {
     private var client: DelugeClient?
     private var needsKeychainRead = true
 
+    let friendlyTitles: TorrentTitleStore
+
     var savedEndpoint: DelugeEndpoint? { saved?.endpoint }
 
-    init() {
+    init(friendlyTitles: TorrentTitleStore = TorrentTitleStore()) {
+        self.friendlyTitles = friendlyTitles
         do {
             try loadSavedConnection()
             draftURL = saved?.endpoint.baseURL.absoluteString ?? ""
@@ -108,6 +111,24 @@ final class ConnectionStore {
         guard !isWorking, confirmation == nil else { return }
         isWorking = true
         defer { isWorking = false }
+
+        do {
+            if needsKeychainRead {
+                try loadSavedConnection(publishStatus: false)
+            }
+        } catch {
+            result = "Floodlight could not read the saved connection from the Keychain."
+            return
+        }
+
+        if let endpoint = savedEndpoint {
+            do {
+                try friendlyTitles.removeAll(for: endpoint.baseURL)
+            } catch {
+                result = "Floodlight could not clear the saved titles for this server."
+                return
+            }
+        }
 
         do {
             try SavedConnection.delete()
