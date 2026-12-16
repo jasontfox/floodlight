@@ -19,7 +19,7 @@ A valid returned torrent ID confirms the add. Refresh the unfiltered queue and c
 
 ## Alternatives and limits
 
-Direct core methods reuse Floodlight’s authenticated JSON-RPC path and let Deluge return the added ID. Deluge Web’s staged upload and add flow needs temporary files and extra requests. Fetching links on iOS uses the phone’s network and complicates sources reachable from the server. Deluge can report a duplicate after applying tracker information to the existing torrent, so repeated requests stay under user control. [Deluge duplicate behavior](https://github.com/deluge-torrent/deluge/blob/deluge-2.2.0/deluge/core/torrentmanager.py#L447-L455)
+Direct core methods reuse Floodlight’s authenticated JSON-RPC path and let Deluge return the added ID. Deluge Web’s staged upload and add flow needs temporary files and extra requests. Fetching links on iOS uses the phone’s network and complicates sources reachable from the server. Only a link entered or pasted by the user and explicitly submitted can trigger a fetch. The saved Deluge daemon handles the request with its own network permissions, so the URL can reach services accessible from that daemon. Deluge can report a duplicate after applying tracker information to the existing torrent, so repeated requests stay under user control. [Deluge duplicate behavior](https://github.com/deluge-torrent/deluge/blob/deluge-2.2.0/deluge/core/torrentmanager.py#L447-L455)
 
 ## Verification
 
