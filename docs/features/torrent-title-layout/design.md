@@ -15,3 +15,11 @@ Show the exact name Deluge supplied in selectable text. Wrap long words and file
 ## Acceptance
 
 Check short names, wrapped and unbroken names, names with explicit newlines, and non-Latin or emoji names. Check both inspector layouts, narrow widths, light and dark appearances, and large text. Verify that disclosure appears when the heading clips, the short-name route remains available in Metadata, and the complete original can be read and copied with VoiceOver. The queue continues to open the correct torrent and its transfer control remains independently usable.
+
+## Alternatives considered
+
+Expanding inline would move the inspector controls back down the screen. Sideways scrolling makes the end of a title hard to discover. A character limit would cut a different amount of relevant text at different sizes. The two-line cap and sheet keep layout stable while making the full string reachable.
+
+## Risks and mitigations
+
+Typography and width changes can make a previously fitting name overflow. Use the layout's current measurement for disclosure and keep Original name available independently in Metadata. Use the known server name when a detail read fails and close the sheet when its connection changes to avoid showing a name from another server.
