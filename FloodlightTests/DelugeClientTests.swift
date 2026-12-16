@@ -467,6 +467,144 @@ final class DelugeClientTests: XCTestCase {
         script.assertFinished()
     }
 
+    func testAddDispatchesExactSourceAndLocationOptions() async throws {
+        let id = String(repeating: "a", count: 40)
+        let file = Data([0, 1, 255, 32])
+        let url = "https://example.test/source.torrent?key=%2F"
+        let magnet = "magnet:?xt=urn:btih:\(id)&dn=fixture"
+        let destination = "/downloads/a folder//"
+        let (client, script) = try mock(connected + [
+            emptyQueue,
+            .init("core.add_torrent_file", params: ["Fixture.TORRENT", "AAH/IA==", [:]], result: id),
+            .init("core.get_config_value", params: ["download_location"], result: "/downloads"),
+            .init("core.add_torrent_url", params: [url, ["download_location": destination]], result: id),
+            .init("core.add_torrent_magnet", params: [magnet, [:]], result: id)
+        ])
+        _ = try await client.connect(password: "test-password")
+        let fileResult = try await client.submitAdd(.file(name: "Fixture.TORRENT", data: file), downloadLocation: nil)
+        let urlResult = try await client.submitAdd(.url(url), downloadLocation: destination)
+        let magnetResult = try await client.submitAdd(.magnet(magnet), downloadLocation: nil)
+        XCTAssertEqual(fileResult, .added(id))
+        XCTAssertEqual(urlResult, .added(id))
+        XCTAssertEqual(magnetResult, .added(id))
+        script.assertFinished()
+    }
+
+    func testAddFolderBrowseUsesTrailingSeparatorAndFiltersInvalidPaths() async throws {
+        let (client, script) = try mock(connected + [
+            emptyQueue,
+            .init("core.get_config_value", params: ["download_location"], result: "/downloads"),
+            .init("core.get_completion_paths", params: [[
+                "completion_text": "/downloads/", "show_hidden_files": false
+            ]], result: ["paths": ["/downloads/folder/", "relative", "C:/Downloads", "/downloads/../else"]])
+        ])
+        _ = try await client.connect(password: "test-password")
+        let location = try await client.addDefaultLocation()
+        let folders = try await client.addFolders(in: location)
+        XCTAssertEqual(location, "/downloads")
+        XCTAssertEqual(folders, ["/downloads/folder/"])
+        script.assertFinished()
+    }
+
+    func testAddUnusableDefaultBlocksCustomButLeavesServerDefaultAvailable() async throws {
+        let id = String(repeating: "a", count: 40)
+        let url = "https://example.test/source.torrent"
+        let config = "core.get_config_value"
+        let params = ["download_location"]
+        for defaultReply: RPCStep in [
+            .init(config, params: params, result: ""),
+            .init(config, params: params, result: "relative"),
+            .init(config, params: params, result: "C:/Downloads"),
+            .init(config, params: params, errorCode: 2)
+        ] {
+            let (client, script) = try mock(connected + [
+                emptyQueue, defaultReply, .init("core.add_torrent_url", params: [url, [:]], result: id)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let custom = try await client.submitAdd(.url(url), downloadLocation: "/downloads/custom")
+            guard case .unsent = custom else { return XCTFail("Custom add should remain unsent: \(custom)") }
+            let serverDefault = try await client.submitAdd(.url(url), downloadLocation: nil)
+            XCTAssertEqual(serverDefault, .added(id))
+            script.assertFinished()
+        }
+    }
+
+    @MainActor
+    func testAddRechecksScopeAfterCustomPreflight() async throws {
+        struct ChangedScope: Error {}
+        let (client, script) = try mock(connected + [
+            emptyQueue, .init("core.get_config_value", params: ["download_location"], result: "/downloads")
+        ])
+        _ = try await client.connect(password: "test-password")
+        var scopeChecks = 0
+        do {
+            _ = try await client.submitAdd(.url("https://example.test/file"), downloadLocation: "/custom") {
+                scopeChecks += 1
+                if scopeChecks == 2 { throw ChangedScope() }
+            }
+            XCTFail("Expected scope change to prevent add dispatch")
+        } catch is ChangedScope {
+            XCTAssertEqual(scopeChecks, 2)
+        }
+        script.assertFinished()
+    }
+
+    func testAddRecognizesDuplicateAndKnownRejections() async throws {
+        let url = "https://example.test/source.torrent"
+        let failurePrefix = "Failure: [Failure instance: Traceback (failure with no frames): "
+            + "<class 'deluge.error.AddTorrentError'>: "
+        let outcomes: [(RPCStep.Reply, Bool)] = [
+            (.fields(["result": NSNull(), "error": NSNull()]), false),
+            (.fields(["result": NSNull(), "error": [
+                "code": 3, "message": "AddTorrentError: Torrent already in session (fixture)"
+            ]]), true),
+            (.fields(["result": NSNull(), "error": [
+                "code": 4, "message": failurePrefix + "Torrent already being added (fixture)\n]"
+            ]]), true),
+            (.fields(["result": NSNull(), "error": [
+                "code": 4, "message": failurePrefix + "Unable to add torrent, decoding filedump failed: private filename"
+            ]]), false)
+        ]
+        for (reply, duplicate) in outcomes {
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.add_torrent_url", params: [url, [:]], reply: reply)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitAdd(.url(url), downloadLocation: nil)
+            if duplicate {
+                XCTAssertEqual(result, .duplicate)
+            } else if case .rejected(let feedback) = result {
+                XCTAssertFalse(feedback.contains("private filename"))
+            } else {
+                XCTFail("Expected a known rejection: \(result)")
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testAddLeavesMissingOrMismatchedRepliesUnconfirmedWithoutReplay() async throws {
+        let id = String(repeating: "a", count: 40)
+        let url = "https://example.test/source.torrent"
+        let replies: [RPCStep.Reply] = [
+            .lostReply, .httpFailure, .malformed, .fields(["id": -1, "result": id]),
+            .fields(["result": "short"]), .fields(["error": NSNull()]),
+            .fields(["result": id, "error": ["code": 2]]),
+            .fields(["result": NSNull(), "error": [
+                "code": 3, "message": "OtherError: AddTorrentError: Torrent already in session (fixture)"
+            ]])
+        ]
+        for reply in replies {
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.add_torrent_url", params: [url, [:]], reply: reply), emptyQueue
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitAdd(.url(url), downloadLocation: nil)
+            XCTAssertEqual(result, .unconfirmed)
+            _ = try await client.snapshot()
+            script.assertFinished()
+        }
+    }
+
     private func storageRead(_ result: [String: Any]) -> RPCStep {
         .init("core.get_torrent_status", params: ["selected", [
             "hash", "state", "download_location", "save_path", "progress", "message",
