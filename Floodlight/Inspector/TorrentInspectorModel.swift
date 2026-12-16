@@ -14,11 +14,16 @@ final class TorrentInspectorModel {
         case removed, malformed
     }
 
+    enum TitleSaveError: Error {
+        case storage
+    }
+
     let hash: String
     let endpoint: URL
     private let row: TorrentStatus
     private let readTorrent: Read
     private let matchesConnection: () -> Bool
+    private let friendlyTitles: TorrentTitleStore?
 
     private var raw: [String: TorrentJSON] = [:]
     private var loadStates: [InspectorSection: InspectorLoadState] = [:]
@@ -42,19 +47,38 @@ final class TorrentInspectorModel {
 
     convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore, profileRevision: Int? = nil) {
         let revision = profileRevision ?? store.profileRevision
-        self.init(row: row, endpoint: endpoint, read: { id, endpoint, read in
+        self.init(row: row, endpoint: endpoint, friendlyTitles: store.friendlyTitles, read: { id, endpoint, read in
             try await store.inspectTorrent(id: id, endpoint: endpoint, read: read)
         }, matchesConnection: {
             store.savedEndpoint?.baseURL == endpoint && store.profileRevision == revision
         })
     }
 
-    init(row: TorrentStatus, endpoint: URL, read: @escaping Read, matchesConnection: @escaping () -> Bool = { true }) {
+    init(
+        row: TorrentStatus,
+        endpoint: URL,
+        friendlyTitles: TorrentTitleStore? = nil,
+        read: @escaping Read,
+        matchesConnection: @escaping () -> Bool = { true }
+    ) {
         self.row = row
         hash = row.id
         self.endpoint = endpoint
         readTorrent = read
         self.matchesConnection = matchesConnection
+        self.friendlyTitles = friendlyTitles
+    }
+
+    var originalName: String { raw["name"]?.inspectorString ?? row.name }
+
+    var titleKey: TorrentTitleStore.Key? {
+        guard !isRemoved, matchesConnection() else { return nil }
+        return TorrentTitleStore.key(endpoint: endpoint, id: hash, original: originalName)
+    }
+
+    var friendlyTitle: String? {
+        guard let titleKey else { return nil }
+        return friendlyTitles?.title(for: titleKey)
     }
 
     var name: String {
@@ -165,6 +189,55 @@ final class TorrentInspectorModel {
             lastDownloadLocation = location
         }
         storageMetadata = status.hasMetadata
+    }
+
+    func approveTitle(
+        _ title: String, for key: TorrentTitleStore.Key, isPresented: () -> Bool = { true }
+    ) async throws -> Bool {
+        try checkTitleKey(key)
+        let original = originalName
+        let values: [String: TorrentJSON]
+        do {
+            values = try await status(["hash", "name"])
+        } catch ReadError.removed {
+            try checkTitleKey(key)
+            guard isPresented() else { throw CancellationError() }
+            applyTransferObservation(nil)
+            return false
+        }
+        try checkTitleKey(key)
+        guard isPresented() else { throw CancellationError() }
+        guard let returnedHash = values["hash"]?.inspectorString,
+              returnedHash.caseInsensitiveCompare(hash) == .orderedSame,
+              let returnedName = values["name"]?.inspectorString else {
+            throw ReadError.malformed
+        }
+        guard returnedName.utf8.elementsEqual(original.utf8) else {
+            raw["name"] = .string(returnedName)
+            refresh(.overview)
+            return false
+        }
+        try writeTitle(title, for: key)
+        return true
+    }
+
+    func clearTitle(for key: TorrentTitleStore.Key) throws {
+        try checkTitleKey(key)
+        try writeTitle(nil, for: key)
+    }
+
+    private func checkTitleKey(_ key: TorrentTitleStore.Key) throws {
+        try checkCurrent()
+        guard !suspended, titleKey == key else { throw CancellationError() }
+    }
+
+    private func writeTitle(_ title: String?, for key: TorrentTitleStore.Key) throws {
+        guard let friendlyTitles else { throw TitleSaveError.storage }
+        do {
+            try friendlyTitles.set(title, for: key)
+        } catch {
+            throw TitleSaveError.storage
+        }
     }
 
     func suspend() {
