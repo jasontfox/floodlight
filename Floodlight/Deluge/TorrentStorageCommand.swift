@@ -76,6 +76,19 @@ enum TorrentStoragePath {
         return source != target
     }
 
+    static func isCompatible(_ path: String, with reference: String) -> Bool {
+        guard let path = Parsed(path), let reference = Parsed(reference) else { return false }
+        return path.style == reference.style
+    }
+
+    static func directoryPrefix(_ path: String) -> String? {
+        guard let directory = Parsed(path) else { return nil }
+        if path.hasSuffix("/") || (directory.style == .windows && path.hasSuffix("\\")) {
+            return path
+        }
+        return path + (directory.style == .windows ? "\\" : "/")
+    }
+
     static func matches(_ first: String, _ second: String) -> Bool {
         guard let path = Parsed(first), let other = Parsed(second) else { return false }
         return path == other
