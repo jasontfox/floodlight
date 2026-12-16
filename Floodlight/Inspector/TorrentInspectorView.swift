@@ -9,6 +9,9 @@ struct TorrentInspectorView: View {
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
+    @State private var cappedTitleHeight: CGFloat = 0
+    @State private var fullTitleHeight: CGFloat = 0
+    @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
@@ -95,19 +98,30 @@ struct TorrentInspectorView: View {
                 }
             } else {
                 GeometryReader { geometry in
-                    if tabsFit(width: geometry.size.width - 32) {
-                        ViewThatFits(in: .vertical) {
-                            tabs
+                    let contentWidth = max(0, geometry.size.width - 32)
+                    Group {
+                        if tabsFit(width: contentWidth) {
+                            ViewThatFits(in: .vertical) {
+                                tabs
+                                continuous
+                            }
+                        } else {
                             continuous
                         }
-                    } else {
-                        continuous
+                    }
+                    .overlay(alignment: .top) {
+                        if contentWidth > 0 {
+                            titleMeasurements(width: contentWidth)
+                        }
                     }
                 }
             }
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
+        .sheet(isPresented: $showsOriginalName) {
+            TorrentNameSheet { model.name }
+        }
         .sheet(item: $moveTarget) { move in
             TorrentStorageControls.MoveSheet(torrent: move.name, location: move.location) { destination in
                 guard !model.isRemoved, model.hash == move.id, transfers.matchesCurrentScope(move.scope),
@@ -145,8 +159,12 @@ struct TorrentInspectorView: View {
                 moveTarget = nil
             }
         }
+        .onChange(of: isVisible) { _, visible in
+            if !visible { showsOriginalName = false }
+        }
         .onChange(of: transfers.matchesCurrentScope(scope)) { _, matches in
             if !matches {
+                showsOriginalName = false
                 removalConfirmation = nil
                 moveTarget = nil
             }
@@ -174,7 +192,10 @@ struct TorrentInspectorView: View {
 
     private var navigationControls: some View {
         HStack {
-            Button(action: didClose) {
+            Button {
+                showsOriginalName = false
+                didClose()
+            } label: {
                 Label("Torrents", systemImage: "chevron.backward")
                     .font(.subheadline.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
@@ -210,11 +231,53 @@ struct TorrentInspectorView: View {
     }
 
     private var heading: some View {
-        Text(model.name)
+        VStack(alignment: .leading, spacing: 4) {
+            title(lineLimit: 2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("inspector-title")
+
+            if model.isRemoved || (cappedTitleHeight > 0 && fullTitleHeight > cappedTitleHeight + 0.5) {
+                Button {
+                    showsOriginalName = true
+                } label: {
+                    Text("Full name")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.accent)
+                .accessibilityIdentifier("inspector-full-name")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func title(lineLimit: Int?) -> some View {
+        Text(verbatim: model.name)
             .font(.title.bold())
+            .lineLimit(lineLimit)
+            .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("inspector-title")
+    }
+
+    private func titleMeasurements(width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            title(lineLimit: 2)
+                .frame(width: width, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                    cappedTitleHeight = $0
+                }
+
+            title(lineLimit: nil)
+                .frame(width: width, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                    fullTitleHeight = $0
+                }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
     private var header: some View {
@@ -404,7 +467,8 @@ struct TorrentInspectorView: View {
                 presentation: presentation,
                 storageControls: TorrentStorageControls(model: model, actions: transfers, scope: scope, palette: palette) {
                     moveTarget = $0
-                }
+                },
+                showOriginalName: { showsOriginalName = true }
             )
         }
     }

@@ -21,6 +21,8 @@ struct TorrentQueueRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(torrent.name)
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
 
             ViewThatFits(in: .horizontal) {
