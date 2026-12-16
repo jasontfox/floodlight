@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TorrentQueueRow: View {
     let torrent: TorrentStatus
+    let displayTitle: String?
     let palette: BrandPalette
 
     private var stateColor: Color {
@@ -19,7 +20,7 @@ struct TorrentQueueRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(torrent.name)
+            Text(displayTitle ?? torrent.name)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(2)
                 .truncationMode(.tail)
