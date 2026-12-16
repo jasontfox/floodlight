@@ -22,14 +22,7 @@ struct TorrentNameSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let savedTitle, let scope = model.titleScope {
-                        savedNameCard(savedTitle, original: name, scope: scope)
-                    } else {
-                        originalName(name)
-                        if let scope = model.titleScope {
-                            titleControls(for: scope, original: name)
-                        }
-                    }
+                    nameCard(original: name, savedTitle: savedTitle, scope: model.titleScope)
 
                     if let feedback {
                         Text(feedback)
@@ -42,14 +35,6 @@ struct TorrentNameSheet: View {
             }
             .foregroundStyle(palette.primaryText)
             .background(palette.background.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if savedTitle == nil {
-                    copyButton(fullWidth: true)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(palette.surface)
-                }
-            }
             .navigationTitle("Full Name")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -76,65 +61,56 @@ struct TorrentNameSheet: View {
         .onDisappear { invalidate() }
     }
 
-    @ViewBuilder
-    private func titleControls(for scope: TorrentInspectorModel.TitleScope, original: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            titleButton("Suggest title", id: "torrent-name-sheet-suggest") {
-                preview = nil
-                run {
-                    let title = try await TorrentTitleSuggestion.suggest(for: original)
-                    try Task.checkCancellation()
-                    guard isPresented, model.titleScope == scope else { return }
-                    preview = title
-                    if title == nil { feedback = String(localized: "No title suggestion found.") }
-                }
-            }
-            .buttonStyle(.bordered)
-
-            if let preview {
-                titleValue("Suggested title", preview, id: "torrent-name-sheet-preview")
-                approveButton(preview, for: scope)
-            }
-
-            if task != nil {
-                ProgressView(preview == nil ? "Suggesting title…" : "Checking torrent name…")
-                    .accessibilityIdentifier("torrent-name-sheet-progress")
-            }
-        }
-        .disabled(!canEdit || task != nil)
-    }
-
-    private func savedNameCard(
-        _ title: String,
+    private func nameCard(
         original: String,
-        scope: TorrentInspectorModel.TitleScope
+        savedTitle: String?,
+        scope: TorrentInspectorModel.TitleScope?
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                nameLabel("Saved title")
-                Text(verbatim: title)
-                    .font(.title2.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("torrent-name-sheet-saved-title")
-            }
+            if let title = savedTitle ?? preview {
+                VStack(alignment: .leading, spacing: 4) {
+                    nameLabel(savedTitle == nil ? "Suggested title" : "Saved title")
+                    Text(verbatim: title)
+                        .font(.title2.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(
+                            savedTitle == nil ? "torrent-name-sheet-preview" : "torrent-name-sheet-saved-title"
+                        )
+                }
 
-            Divider().overlay(palette.border)
+                Divider().overlay(palette.border)
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 nameLabel("Original name")
                 originalName(original)
             }
 
-            ViewThatFits(in: .horizontal) {
-                if !typeSize.isAccessibilitySize {
-                    HStack(spacing: 8) {
-                        savedNameActions(for: scope)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                }
+            if let scope {
+                if savedTitle != nil {
+                    ViewThatFits(in: .horizontal) {
+                        if !typeSize.isAccessibilitySize {
+                            HStack(spacing: 8) {
+                                savedNameActions(for: scope)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    savedNameActions(for: scope)
+                        VStack(alignment: .leading, spacing: 8) {
+                            savedNameActions(for: scope)
+                        }
+                    }
+                } else {
+                    if let preview {
+                        approveButton(preview, for: scope)
+                    } else {
+                        suggestButton(for: scope, original: original)
+                    }
+
+                    if task != nil {
+                        ProgressView(preview == nil ? "Suggesting title…" : "Checking torrent name…")
+                            .accessibilityIdentifier("torrent-name-sheet-progress")
+                    }
                 }
             }
         }
@@ -181,8 +157,23 @@ struct TorrentNameSheet: View {
         .disabled(!canEdit || task != nil)
     }
 
-    private func copyButton(fullWidth: Bool = false) -> some View {
-        titleButton("Copy name", id: "torrent-name-sheet-copy", fullWidth: fullWidth) {
+    private func suggestButton(for scope: TorrentInspectorModel.TitleScope, original: String) -> some View {
+        titleButton("Suggest title", id: "torrent-name-sheet-suggest") {
+            run {
+                let title = try await TorrentTitleSuggestion.suggest(for: original)
+                try Task.checkCancellation()
+                guard isPresented, model.titleScope == scope else { return }
+                preview = title
+                if title == nil { feedback = String(localized: "No title suggestion found.") }
+            }
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .disabled(!canEdit || task != nil)
+    }
+
+    private func copyButton() -> some View {
+        titleButton("Copy name", id: "torrent-name-sheet-copy") {
             UIPasteboard.general.string = model.originalName
         }
         .buttonStyle(.bordered)
@@ -190,7 +181,7 @@ struct TorrentNameSheet: View {
     }
 
     private func approveButton(_ preview: String, for scope: TorrentInspectorModel.TitleScope) -> some View {
-        titleButton("Use title", id: "torrent-name-sheet-use-title") {
+        titleButton("Use suggested title", id: "torrent-name-sheet-use-title") {
             run {
                 let didSave = try await model.approveTitle(preview, for: scope, isPresented: { isPresented })
                 try Task.checkCancellation()
@@ -203,23 +194,12 @@ struct TorrentNameSheet: View {
         .buttonStyle(.borderedProminent)
         .tint(palette.action)
         .foregroundStyle(palette.actionText)
-    }
-
-    private func titleValue(_ label: LocalizedStringKey, _ title: String, id: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            Text(verbatim: title)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(id)
-        }
+        .disabled(!canEdit || task != nil)
     }
 
     private func titleButton(
         _ title: LocalizedStringKey,
         id: String,
-        fullWidth: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -227,7 +207,7 @@ struct TorrentNameSheet: View {
                 .font(.body.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minWidth: 44, maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier(id)
