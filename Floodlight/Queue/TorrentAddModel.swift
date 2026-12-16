@@ -12,7 +12,7 @@ final class TorrentAddModel {
         var message: String {
             switch self {
             case .added: String(localized: "Torrent added.")
-            case .refreshing: String(localized: "Torrent added. Refreshing the queue.")
+            case .refreshing: String(localized: "Torrent added. The queue may take a moment to update.")
             case .unconfirmed: String(localized: "Add outcome unconfirmed. Check whether the torrent appeared before adding it again.")
             }
         }
@@ -192,7 +192,7 @@ final class TorrentAddModel {
         defer { isLoadingDefault = false }
 
         do {
-            let location = try await readDefault()
+            let location = try await whenReady(readDefault)
             try checkCurrent()
             guard TorrentStoragePath.matches(location, location) else {
                 defaultLookupFailed = true
@@ -215,9 +215,12 @@ final class TorrentAddModel {
             if request == folderRequest { isBrowsing = false }
         }
         do {
-            let found = try await readFolders(path)
-            try checkCurrent()
-            guard request == folderRequest, canEdit else { return }
+            let location = path
+            let found = try await whenReady(checkRequest: {
+                guard request == folderRequest, canEdit else { throw CancellationError() }
+            }) {
+                try await readFolders(location)
+            }
             folders = found
             browseCompleted = true
         } catch is CancellationError {
@@ -242,8 +245,9 @@ final class TorrentAddModel {
         defer { isRunning = false }
 
         do {
-            let outcome = try await sendWhenReady(source, location: downloadLocation)
-            try checkCurrent()
+            let outcome = try await whenReady {
+                try await send(source, downloadLocation)
+            }
             switch outcome {
             case .added(let id):
                 return try await refresh(addedID: id)
@@ -255,6 +259,10 @@ final class TorrentAddModel {
                 feedback = String(localized: "Torrent add rejected. \(message)")
             case .unconfirmed:
                 markUnconfirmed()
+            }
+        } catch ConnectionStore.StoreError.busy {
+            if !Task.isCancelled, matchesScope() {
+                feedback = String(localized: "Torrent add unsent. Deluge remained busy.")
             }
         } catch is CancellationError {
         } catch {
@@ -318,16 +326,24 @@ final class TorrentAddModel {
         guard matchesScope() else { throw CancellationError() }
     }
 
-    private func sendWhenReady(_ source: TorrentAddSource, location: String?) async throws -> TorrentAddOutcome {
+    private func whenReady<Value>(
+        checkRequest: () throws -> Void = {},
+        _ perform: () async throws -> Value
+    ) async throws -> Value {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(13)
         while true {
             try checkCurrent()
-            guard clock.now < deadline else { return .unsent(String(localized: "Deluge remained busy.")) }
+            try checkRequest()
+            guard clock.now < deadline else { throw ConnectionStore.StoreError.busy }
             do {
-                return try await send(source, location)
+                let value = try await perform()
+                try checkCurrent()
+                try checkRequest()
+                return value
             } catch ConnectionStore.StoreError.busy {
                 try checkCurrent()
+                try checkRequest()
                 try await clock.sleep(until: min(deadline, clock.now + .milliseconds(150)))
             }
         }
