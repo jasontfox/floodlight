@@ -27,6 +27,7 @@ struct QueueProblem: Equatable {
 
 enum NewTorrentTitle: Equatable {
     case original
+    case edited(String)
     case converted(original: String?, suggestion: String?)
 }
 
@@ -181,6 +182,8 @@ final class TorrentQueueModel {
             switch pending.choice {
             case .original:
                 saveNewTitle(nil, for: key, id: id)
+            case .edited(let title):
+                saveNewTitle(title, for: key, id: id)
             case .converted(let original, let suggestion):
                 if friendlyTitles.title(for: key) != nil {
                     cancelNewTitle(id: id)
