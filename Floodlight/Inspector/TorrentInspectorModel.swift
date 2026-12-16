@@ -14,6 +14,11 @@ final class TorrentInspectorModel {
         case removed, malformed
     }
 
+    struct TitleScope: Equatable {
+        let key: TorrentTitleStore.Key
+        fileprivate let revision: Int
+    }
+
     enum TitleSaveError: Error {
         case storage
     }
@@ -35,9 +40,14 @@ final class TorrentInspectorModel {
     private var preserveTransferFields = false
     private var lastDownloadLocation: String?
     private var storageMetadata: Bool?
+    private var titleRevision = 0
     private static let transferKeys = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
 
-    private(set) var isRemoved = false
+    private(set) var isRemoved = false {
+        didSet {
+            if isRemoved != oldValue { titleRevision += 1 }
+        }
+    }
     private(set) var files: [InspectorFile] = []
     private(set) var trackers: [InspectorTracker] = []
     private(set) var peers: [InspectorPeer] = []
@@ -71,14 +81,15 @@ final class TorrentInspectorModel {
 
     var originalName: String { raw["name"]?.inspectorString ?? row.name }
 
-    var titleKey: TorrentTitleStore.Key? {
+    var titleScope: TitleScope? {
         guard !isRemoved, matchesConnection() else { return nil }
-        return TorrentTitleStore.key(endpoint: endpoint, id: hash, original: originalName)
+        let key = TorrentTitleStore.key(endpoint: endpoint, id: hash, original: originalName)
+        return TitleScope(key: key, revision: titleRevision)
     }
 
     var friendlyTitle: String? {
-        guard let titleKey else { return nil }
-        return friendlyTitles?.title(for: titleKey)
+        guard let titleScope else { return nil }
+        return friendlyTitles?.title(for: titleScope.key)
     }
 
     var name: String {
@@ -155,7 +166,7 @@ final class TorrentInspectorModel {
             suspend()
             suspended = wasSuspended
             isRemoved = false
-            raw["name"] = .string(torrent.name)
+            replaceName(with: .string(torrent.name))
             raw["state"] = .string(torrent.state)
             raw["progress"] = .number(torrent.progress)
             raw["download_payload_rate"] = torrent.downloadRate.map { .integer(Int64($0)) }
@@ -192,20 +203,20 @@ final class TorrentInspectorModel {
     }
 
     func approveTitle(
-        _ title: String, for key: TorrentTitleStore.Key, isPresented: () -> Bool = { true }
+        _ title: String, for scope: TitleScope, isPresented: () -> Bool = { true }
     ) async throws -> Bool {
-        try checkTitleKey(key)
+        try checkTitleScope(scope)
         let original = originalName
         let values: [String: TorrentJSON]
         do {
             values = try await status(["hash", "name"])
         } catch ReadError.removed {
-            try checkTitleKey(key)
+            try checkTitleScope(scope)
             guard isPresented() else { throw CancellationError() }
             applyTransferObservation(nil)
             return false
         }
-        try checkTitleKey(key)
+        try checkTitleScope(scope)
         guard isPresented() else { throw CancellationError() }
         guard let returnedHash = values["hash"]?.inspectorString,
               returnedHash.caseInsensitiveCompare(hash) == .orderedSame,
@@ -213,22 +224,22 @@ final class TorrentInspectorModel {
             throw ReadError.malformed
         }
         guard returnedName.utf8.elementsEqual(original.utf8) else {
-            raw["name"] = .string(returnedName)
+            replaceName(with: .string(returnedName))
             refresh(.overview)
             return false
         }
-        try writeTitle(title, for: key)
+        try writeTitle(title, for: scope.key)
         return true
     }
 
-    func clearTitle(for key: TorrentTitleStore.Key) throws {
-        try checkTitleKey(key)
-        try writeTitle(nil, for: key)
+    func clearTitle(for scope: TitleScope) throws {
+        try checkTitleScope(scope)
+        try writeTitle(nil, for: scope.key)
     }
 
-    private func checkTitleKey(_ key: TorrentTitleStore.Key) throws {
+    private func checkTitleScope(_ scope: TitleScope) throws {
         try checkCurrent()
-        guard !suspended, titleKey == key else { throw CancellationError() }
+        guard !suspended, titleScope == scope else { throw CancellationError() }
     }
 
     private func writeTitle(_ title: String?, for key: TorrentTitleStore.Key) throws {
@@ -393,7 +404,19 @@ final class TorrentInspectorModel {
     }
 
     private func replaceScalars(in keys: [String], with values: [String: TorrentJSON]) {
-        for key in keys { raw[key] = values[key] }
+        for key in keys {
+            if key == "name" {
+                replaceName(with: values[key])
+            } else {
+                raw[key] = values[key]
+            }
+        }
+    }
+
+    private func replaceName(with value: TorrentJSON?) {
+        let previous = originalName
+        raw["name"] = value
+        if !previous.utf8.elementsEqual(originalName.utf8) { titleRevision += 1 }
     }
 
     private func status(_ keys: [String]) async throws -> [String: TorrentJSON] {

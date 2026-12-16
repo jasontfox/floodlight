@@ -29,8 +29,8 @@ struct TorrentNameSheet: View {
                         titleValue("Saved title", title, id: "torrent-name-sheet-saved-title")
                     }
 
-                    if let key = model.titleKey {
-                        titleControls(for: key, original: name)
+                    if let scope = model.titleScope {
+                        titleControls(for: scope, original: name)
                     }
 
                     if let feedback {
@@ -73,7 +73,7 @@ struct TorrentNameSheet: View {
             }
         }
         .tint(palette.accent)
-        .onChange(of: model.titleKey) { _, _ in invalidate() }
+        .onChange(of: model.titleScope) { _, _ in invalidate() }
         .onChange(of: canEdit) { _, enabled in
             if !enabled { invalidate() }
         }
@@ -84,14 +84,14 @@ struct TorrentNameSheet: View {
     }
 
     @ViewBuilder
-    private func titleControls(for key: TorrentTitleStore.Key, original: String) -> some View {
+    private func titleControls(for scope: TorrentInspectorModel.TitleScope, original: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             titleButton("Suggest title", id: "torrent-name-sheet-suggest") {
                 preview = nil
                 run {
                     let title = try await TorrentTitleSuggestion.suggest(for: original)
                     try Task.checkCancellation()
-                    guard isPresented, model.titleKey == key else { return }
+                    guard isPresented, model.titleScope == scope else { return }
                     preview = title
                     if title == nil { feedback = String(localized: "No title suggestion found.") }
                 }
@@ -101,7 +101,7 @@ struct TorrentNameSheet: View {
                 titleValue("Suggested title", preview, id: "torrent-name-sheet-preview")
                 titleButton("Use title", id: "torrent-name-sheet-use-title") {
                     run {
-                        let didSave = try await model.approveTitle(preview, for: key, isPresented: { isPresented })
+                        let didSave = try await model.approveTitle(preview, for: scope, isPresented: { isPresented })
                         try Task.checkCancellation()
                         self.preview = nil
                         if !didSave {
@@ -115,7 +115,7 @@ struct TorrentNameSheet: View {
                 titleButton("Use original name", id: "torrent-name-sheet-use-original") {
                     feedback = nil
                     do {
-                        try model.clearTitle(for: key)
+                        try model.clearTitle(for: scope)
                         preview = nil
                     } catch is CancellationError {
                         invalidate()

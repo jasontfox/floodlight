@@ -16,13 +16,13 @@ final class TorrentTitleIdentityTests: XCTestCase {
             _, _, _ in
             .object(["hash": .string("ABCD"), "name": .string(renamed)])
         }
-        let key = try XCTUnwrap(model.titleKey)
+        let scope = try XCTUnwrap(model.titleScope)
 
-        let approved = try await model.approveTitle("Café Release", for: key)
+        let approved = try await model.approveTitle("Café Release", for: scope)
         XCTAssertFalse(approved)
-        XCTAssertNil(store.title(for: key))
+        XCTAssertNil(store.title(for: scope.key))
         XCTAssertEqual(Array(model.originalName.utf8), Array(renamed.utf8))
-        XCTAssertNotEqual(model.titleKey, key)
+        XCTAssertNotEqual(model.titleScope, scope)
     }
 
     func testMissingStatusConsultsMembershipBeforeDiscardingIdentity() async throws {
@@ -37,9 +37,9 @@ final class TorrentTitleIdentityTests: XCTestCase {
                 default: throw DelugeError.unexpectedResponse
                 }
             }
-            let key = try XCTUnwrap(model.titleKey)
+            let scope = try XCTUnwrap(model.titleScope)
             do {
-                let approved = try await model.approveTitle("Café Release", for: key)
+                let approved = try await model.approveTitle("Café Release", for: scope)
                 XCTAssertFalse(stillPresent)
                 XCTAssertFalse(approved)
             } catch {
@@ -47,7 +47,7 @@ final class TorrentTitleIdentityTests: XCTestCase {
             }
             XCTAssertEqual(requests, [.status(keys: ["hash", "name"]), .membership])
             XCTAssertEqual(model.isRemoved, !stillPresent)
-            XCTAssertNil(store.title(for: key))
+            XCTAssertNil(store.title(for: scope.key))
         }
     }
 
@@ -69,24 +69,24 @@ final class TorrentTitleIdentityTests: XCTestCase {
             default: return .object(["hash": .string("ABCD"), "name": .string(original)])
             }
         }
-        let key = try XCTUnwrap(model.titleKey)
+        let scope = try XCTUnwrap(model.titleScope)
         for _ in 1...4 {
             do {
-                _ = try await model.approveTitle("Café Release", for: key)
+                _ = try await model.approveTitle("Café Release", for: scope)
                 XCTFail("Expected failed identity verification")
             } catch is CancellationError {
                 XCTFail("Approval should be available for retry")
             } catch {
-                XCTAssertNil(store.title(for: key))
+                XCTAssertNil(store.title(for: scope.key))
                 XCTAssertFalse(model.isRemoved)
             }
         }
-        let approved = try await model.approveTitle("Café Release", for: key)
+        let approved = try await model.approveTitle("Café Release", for: scope)
         XCTAssertTrue(approved)
         XCTAssertEqual(count, 5)
         XCTAssertEqual(model.friendlyTitle, "Café Release")
 
-        try model.clearTitle(for: key)
+        try model.clearTitle(for: scope)
         XCTAssertNil(model.friendlyTitle)
         XCTAssertEqual(count, 5)
         XCTAssertEqual(Array(model.originalName.utf8), Array(original.utf8))
@@ -109,13 +109,39 @@ final class TorrentTitleIdentityTests: XCTestCase {
                 },
                 matchesConnection: { matchesConnection }
             )
-            let key = try XCTUnwrap(model.titleKey)
+            let scope = try XCTUnwrap(model.titleScope)
             do {
-                _ = try await model.approveTitle("Café Release", for: key, isPresented: { isPresented })
+                _ = try await model.approveTitle("Café Release", for: scope, isPresented: { isPresented })
                 XCTFail("Expected canceled approval")
             } catch is CancellationError {
-                XCTAssertNil(store.title(for: key))
+                XCTAssertNil(store.title(for: scope.key))
             }
+        }
+    }
+
+    func testObservedRenameInvalidatesApprovalEvenWhenOriginalNameReturns() async throws {
+        let store = makeStore()
+        let original = row()
+        var observeRename: (() -> Void)?
+        let model = TorrentInspectorModel(row: original, endpoint: endpoint, friendlyTitles: store) { _, _, _ in
+            let observe = observeRename
+            observeRename = nil
+            observe?()
+            return .object(["hash": .string(original.id), "name": .string(original.name)])
+        }
+        let scope = try XCTUnwrap(model.titleScope)
+        observeRename = {
+            model.applyTransferObservation(self.row(named: "Renamed"))
+            model.applyTransferObservation(original)
+        }
+
+        do {
+            _ = try await model.approveTitle("Café Release", for: scope)
+            XCTFail("Expected the observed rename to invalidate approval")
+        } catch is CancellationError {
+            XCTAssertEqual(model.titleScope?.key, scope.key)
+            XCTAssertNotEqual(model.titleScope, scope)
+            XCTAssertNil(store.title(for: scope.key))
         }
     }
 
