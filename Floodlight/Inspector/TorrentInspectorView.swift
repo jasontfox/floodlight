@@ -120,7 +120,7 @@ struct TorrentInspectorView: View {
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
         .sheet(isPresented: $showsOriginalName) {
-            TorrentNameSheet(name: model.name)
+            TorrentNameSheet { model.name }
         }
         .sheet(item: $moveTarget) { move in
             TorrentStorageControls.MoveSheet(torrent: move.name, location: move.location) { destination in

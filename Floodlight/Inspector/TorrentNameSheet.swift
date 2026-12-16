@@ -5,10 +5,11 @@ struct TorrentNameSheet: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
-    let name: String
+    let currentName: () -> String
 
     var body: some View {
         let palette = BrandPalette(scheme: scheme)
+        let name = currentName()
 
         NavigationStack {
             ScrollView {
