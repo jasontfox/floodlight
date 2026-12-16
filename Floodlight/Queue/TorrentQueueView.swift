@@ -352,12 +352,18 @@ struct TorrentQueueView: View {
             TorrentTransferActions.Scope(endpoint: $0.baseURL, profileRevision: model.profileRevision)
         }
 
+        let displayTitle = scope.flatMap {
+            connection.friendlyTitles.title(
+                for: TorrentTitleStore.key(endpoint: $0.endpoint, id: torrent.id, original: torrent.name)
+            )
+        }
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button {
                     openTorrent(torrent)
                 } label: {
-                    TorrentQueueRow(torrent: torrent, palette: palette)
+                    TorrentQueueRow(torrent: torrent, displayTitle: displayTitle, palette: palette)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
