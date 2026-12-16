@@ -12,4 +12,4 @@ Prompt-only deletion would let the model remove item words, and would leave tags
 
 ## Checks
 
-Cover the exact reported name, an extensionless bracketed chain, an isolated codec-shaped name, a non-media filename, and tag near-matches. Verify cleanup without the model, year styling with season retained, and rejection of a proposal that drops the season or restores the release tags.
+Cover the exact reported name, a bracketed extensionless chain such as `The.Agency.2024.S02[AMZN H.264-NTb]`, where AMZN and H.264 supply the two-tag context, an isolated codec-shaped name, a non-media filename, and tag near-matches. Verify cleanup without the model, year styling with season retained, and rejection of a proposal that drops the season or restores the release tags.
