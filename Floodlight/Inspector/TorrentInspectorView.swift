@@ -120,7 +120,7 @@ struct TorrentInspectorView: View {
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
         .sheet(isPresented: $showsOriginalName) {
-            TorrentNameSheet { model.name }
+            TorrentNameSheet(model: model, isPresented: $showsOriginalName, canEdit: readsActive)
         }
         .sheet(item: $moveTarget) { move in
             TorrentStorageControls.MoveSheet(torrent: move.name, location: move.location) { destination in
@@ -236,7 +236,8 @@ struct TorrentInspectorView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("inspector-title")
 
-            if model.isRemoved || (cappedTitleHeight > 0 && fullTitleHeight > cappedTitleHeight + 0.5) {
+            if model.isRemoved || model.friendlyTitle != nil ||
+                (cappedTitleHeight > 0 && fullTitleHeight > cappedTitleHeight + 0.5) {
                 Button {
                     showsOriginalName = true
                 } label: {
@@ -254,7 +255,7 @@ struct TorrentInspectorView: View {
     }
 
     private func title(lineLimit: Int?) -> some View {
-        Text(verbatim: model.name)
+        Text(verbatim: model.friendlyTitle ?? model.name)
             .font(.title.bold())
             .lineLimit(lineLimit)
             .truncationMode(.tail)
