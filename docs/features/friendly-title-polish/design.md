@@ -15,3 +15,9 @@ Give **Use title** a filled button and **Use original name** a secondary bordere
 ## Checks
 
 Cover mixed-case and chained tags, audio channel counts, codec-plus-group endings, file extensions, and metadata-looking words that belong in the title. Run the preview with model access unavailable as well as with a model response. Check the action row with and without a saved title and at the largest text size. Approve and clear a title and verify the original can still be copied verbatim.
+
+## Alternatives and safeguards
+
+Expanding the deterministic cleanup makes the result usable when the model is unavailable. Asking the model to remove words would give it control over the item’s identity. Showing the whole filename as the preview leaves format details in the queue. The adaptive button row keeps the two choices together at ordinary sizes and gives long localized labels and accessibility text room to wrap.
+
+Work backward through the suffix after removing the file extension. A tag must match a complete entry or a bracketed group of recognized tags. A hyphenated release group needs an adjacent recognized technical tag and media context. Stop when text could belong to the title. Apply the existing input and preview bounds and keep the untouched Deluge name copyable. Check that a title such as `AMZN.Stories.2024` keeps its opening word.
