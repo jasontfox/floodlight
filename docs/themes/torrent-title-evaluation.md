@@ -27,3 +27,9 @@ A second candidate constructs titles by removing recognized release tags and cha
 Using the same parser without a model produced 34 usable titles. The model chose the shortest candidate in all 33 accepted cases. Cleanup also worked for the Arabic case, where the model reported the locale unsupported. A separate Mac check on nine new names found no quality advantage from model selection. The parser accounts for the gain over the original rules baseline.
 
 The two-line original-name layout is available in [Floodlight v0.9.0](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0).
+
+## Apple Private Cloud Compute
+
+Apple provides a cloud Foundation Model on iOS 27 or later for Apple Intelligence-capable devices. Eligible App Store Small Business Program members below Apple's two-million first-time-download threshold can use it without a cloud API charge once Apple grants the managed entitlement. Users have a daily request quota. iCloud+ can increase their allowance. The four local provisioning profiles checked had no PCC entitlement, so this evaluation made no cloud requests. [Developer eligibility](https://developer.apple.com/private-cloud-compute/) · [Quota and API behavior](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)
+
+PCC sends the prompt off the phone. Apple documents encrypted requests to verified servers and processing without retaining request data after serving it. A synthetic-only benchmark would be appropriate if access is already available and a harder title corpus shows an unmet need. A product option would require a separate decision about Floodlight's local-network design and explicit consent before sending a real torrent name. [PCC security and privacy design](https://security.apple.com/documentation/private-cloud-compute/)
