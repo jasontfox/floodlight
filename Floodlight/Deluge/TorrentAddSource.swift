@@ -12,26 +12,26 @@ enum TorrentAddSource: Equatable, Sendable {
         guard link.utf8.count <= 8 * 1024,
               !link.unicodeScalars.contains(where: {
                   CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
-              }),
-              let url = URL(string: link, encodingInvalidCharacters: false),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+              })
         else { return nil }
 
-        switch components.scheme?.lowercased() {
-        case "http", "https":
-            guard let host = components.host, !host.isEmpty,
-                  components.user == nil, components.password == nil else { return nil }
-            return .url(link)
-        case "magnet":
-            guard link.lowercased().hasPrefix("magnet:?"),
-                  components.queryItems?.contains(where: { item in
-                      item.name == "xt" && item.value.map(isBitTorrentTopic) == true
-                  }) == true
-            else { return nil }
+        let magnetPrefix = "magnet:?"
+        if link.hasPrefix(magnetPrefix) {
+            let topicPrefix = "xt=urn:btih:"
+            let topics = link.dropFirst(magnetPrefix.count).split(separator: "&").filter { $0.hasPrefix(topicPrefix) }
+            guard !topics.isEmpty, topics.allSatisfy({
+                Self.isBitTorrentHash(String($0.dropFirst(topicPrefix.count)))
+            }) else { return nil }
             return .magnet(link)
-        default:
-            return nil
         }
+
+        guard let url = URL(string: link, encodingInvalidCharacters: false),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil
+        else { return nil }
+        return .url(link)
     }
 
     var isValid: Bool { validated != nil }
@@ -60,10 +60,7 @@ enum TorrentAddSource: Equatable, Sendable {
         }
     }
 
-    private static func isBitTorrentTopic(_ topic: String) -> Bool {
-        let prefix = "urn:btih:"
-        guard topic.hasPrefix(prefix) else { return false }
-        let hash = String(topic.dropFirst(prefix.count))
+    private static func isBitTorrentHash(_ hash: String) -> Bool {
         return isHexInfoHash(hash) || (hash.utf8.count == 32 && hash.utf8.allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (50...55).contains($0)
         })
