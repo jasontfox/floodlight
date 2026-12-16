@@ -20,4 +20,10 @@ Title Benchmark 5 completed on the iPhone 18 Pro Max running iOS 27.3 (24C69) wi
 
 The candidate **failed the quality gate**. It produced 13 usable titles out of 34 noisy names, compared with 27 for rules-only cleanup. Validation rejected 25 outputs, including 11 with changed identity tokens and eight with added or reordered words. One of the 14 displayed proposals still lost a meaningful title word. For `[Galena] Tidal.Office.S01E02.1080p.HEVC.10bit.mkv`, it proposed `Galena Tidal S01E02` and dropped `Office`. The difference from the Mac result makes the device trial necessary.
 
-Evaluate whether the model can choose which recognized release tags to remove while the app keeps the original title words. Compare with applying the same cleanup rules alone. The two-line original-name layout is available in [Floodlight v0.9.0](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0).
+## Model selection after cleanup
+
+A second candidate constructs titles by removing recognized release tags and changing filename separators. The model can select a candidate or leave the original. The connected iPhone trial produced 33 usable titles out of 34 noisy inputs and preserved the title and identity in every accepted result. It returned 39 of 40 warm responses within three seconds, with a median of 0.24 seconds.
+
+Using the same parser without a model produced 34 usable titles. The model chose the shortest candidate in all 33 accepted cases. Cleanup also worked for the Arabic case, where the model reported the locale unsupported. A separate Mac check on nine new names found no quality advantage from model selection. The parser accounts for the gain over the original rules baseline.
+
+The two-line original-name layout is available in [Floodlight v0.9.0](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0).
