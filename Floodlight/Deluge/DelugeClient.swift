@@ -231,6 +231,124 @@ actor DelugeClient {
         return TorrentStorageSubmission(outcome: outcome, baseline: status)
     }
 
+    func submitAdd(
+        _ source: TorrentAddSource, downloadLocation: String?,
+        checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentAddOutcome {
+        try await checkScope()
+        try Task.checkCancellation()
+        guard let source = source.validated else { return .unsent("Choose a valid torrent file or link.") }
+        guard !closed, authenticated, !connecting else {
+            return .unsent("The Deluge Web session expired.")
+        }
+
+        var options: [String: String] = [:]
+        if let downloadLocation {
+            let defaultLocation: String
+            do {
+                defaultLocation = try await addDefaultLocation()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return .unsent("Floodlight could not verify the server’s default download location.")
+            }
+            guard TorrentStoragePath.isCompatible(downloadLocation, with: defaultLocation) else {
+                return .unsent("Enter an absolute path using the server’s path style.")
+            }
+            options["download_location"] = downloadLocation
+        }
+
+        let method: String
+        let params: [Any]
+        switch source {
+        case .file(let name, let data):
+            method = "core.add_torrent_file"
+            params = [name, data.base64EncodedString(), options]
+        case .url(let link):
+            method = "core.add_torrent_url"
+            params = [link, options]
+        case .magnet(let link):
+            method = "core.add_torrent_magnet"
+            params = [link, options]
+        }
+
+        switch try await dispatchCommand(
+            method, params: params, result: .torrentID,
+            preparationFailure: "Floodlight could not prepare the add request.",
+            checkScope: checkScope
+        ) {
+        case .unsent(let message):
+            return .unsent(message)
+        case .reply(.added(let id)):
+            return .added(id)
+        case .reply(.success(false)):
+            return .rejected("Deluge rejected the torrent.")
+        case .reply(.error(1, _)):
+            authenticated = false
+            return .rejected("The Deluge Web session expired.")
+        case .reply(.error(2, _)):
+            return .rejected("Adding torrents is unavailable on the Deluge Web server.")
+        case .reply(.error(let code, let message)):
+            return Self.addError(code: code, message: message)
+        default:
+            return .unconfirmed
+        }
+    }
+
+    func addDefaultLocation() async throws -> String {
+        let location: String = try await readAddSetting("core.get_config_value", params: ["download_location"])
+        guard TorrentStoragePath.directoryPrefix(location) != nil else { throw DelugeError.unexpectedResponse }
+        return location
+    }
+
+    func addFolders(in path: String) async throws -> [String] {
+        guard let prefix = TorrentStoragePath.directoryPrefix(path) else { throw DelugeError.unexpectedResponse }
+        let options: [String: Any] = ["completion_text": prefix, "show_hidden_files": false]
+        let result: FolderCompletions = try await readAddSetting("core.get_completion_paths", params: [options])
+        return Array(result.paths.lazy.compactMap { entry -> String? in
+            guard let candidate = entry.storageString,
+                  TorrentStoragePath.isCompatible(candidate, with: path) else { return nil }
+            return candidate
+        }.prefix(100))
+    }
+
+    private func readAddSetting<Result: Decodable>(_ method: String, params: [Any]) async throws -> Result {
+        try Task.checkCancellation()
+        guard !closed, authenticated, !connecting else { throw DelugeError.sessionExpired }
+        do {
+            return try await rpc(method, params: params, isInspectorRead: true)
+        } catch InspectorRPCFailure.daemonStatusUnknown {
+            throw DelugeError.unexpectedResponse
+        } catch {
+            invalidateCommandSession(for: error)
+            throw error
+        }
+    }
+
+    private static func addError(code: Int, message: String?) -> TorrentAddOutcome {
+        let prefix: String
+        switch code {
+        case 3:
+            prefix = "AddTorrentError: "
+        case 4:
+            prefix = "Failure: [Failure instance: Traceback (failure with no frames): <class 'deluge.error.AddTorrentError'>: "
+        default:
+            return .unconfirmed
+        }
+        guard let message, message.hasPrefix(prefix) else { return .unconfirmed }
+        let detail = message.dropFirst(prefix.count)
+        if detail.hasPrefix("Torrent already in session (") || detail.hasPrefix("Torrent already being added (") {
+            return .duplicate
+        }
+        if detail.hasPrefix("Unable to add torrent, decoding filedump failed:") {
+            return .rejected("Deluge could not read the torrent file.")
+        }
+        if detail.hasPrefix("Unable to add magnet, invalid magnet info:") {
+            return .rejected("Deluge could not read the magnet link.")
+        }
+        return .unconfirmed
+    }
+
     func storageStatus(
         id: String, checkScope: @MainActor @Sendable () throws -> Void = {}
     ) async throws -> TorrentStorageStatus? {
@@ -289,13 +407,42 @@ actor DelugeClient {
         preparationFailure: String, unavailable: String,
         checkScope: @MainActor @Sendable () throws -> Void
     ) async throws -> TorrentTransferOutcome {
+        switch try await dispatchCommand(
+            method, params: params, result: result, preparationFailure: preparationFailure, checkScope: checkScope
+        ) {
+        case .unsent(let message):
+            return .unsent(message)
+        case .reply(.success(true)):
+            return .acknowledged
+        case .reply(.success(false)):
+            return .rejected("Deluge rejected the removal.")
+        case .reply(.error(1, _)):
+            authenticated = false
+            return .rejected("The Deluge Web session expired.")
+        case .reply(.error(2, _)):
+            return .rejected(unavailable)
+        default:
+            return .unconfirmed
+        }
+    }
+
+    private func dispatchCommand(
+        _ method: String, params: [Any], result: CommandReply.ExpectedResult,
+        preparationFailure: String, checkScope: @MainActor @Sendable () throws -> Void
+    ) async throws -> CommandDispatch {
         try await checkScope()
         try Task.checkCancellation()
         guard !closed, authenticated else { return .unsent("The Deluge Web session expired.") }
-        guard let (request, requestID) = try? makeRequest(method, params: params) else {
+        let request: URLRequest
+        let requestID: Int
+        do {
+            (request, requestID) = try makeRequest(method, params: params)
+        } catch {
+            invalidateCommandSession(for: error)
             return .unsent(preparationFailure)
         }
 
+        try Task.checkCancellation()
         let response = try? await session.data(for: request)
         if delegate.certificateFailure != nil { authenticated = false }
         guard let (data, response) = response,
@@ -303,19 +450,7 @@ actor DelugeClient {
               let reply = CommandReply(data: data, expectedResult: result), reply.id == requestID
         else { return .unconfirmed }
 
-        switch reply.outcome {
-        case .success(true):
-            return .acknowledged
-        case .success(false):
-            return .rejected("Deluge rejected the removal.")
-        case .error(1):
-            authenticated = false
-            return .rejected("The Deluge Web session expired.")
-        case .error(2):
-            return .rejected(unavailable)
-        case .error:
-            return .unconfirmed
-        }
+        return .reply(reply.outcome)
     }
 
     private func readTorrent(id: String, read: TorrentDetailRead) async throws -> TorrentJSON {
@@ -445,15 +580,27 @@ private struct RemovalPreflight: Decodable {
     let hash: String
 }
 
+private struct FolderCompletions: Decodable {
+    let paths: [TorrentJSON]
+}
+
+private enum CommandDispatch {
+    case unsent(String)
+    case unconfirmed
+    case reply(CommandReply.Outcome)
+}
+
 private struct CommandReply {
     enum ExpectedResult {
         case null
         case boolean
+        case torrentID
     }
 
     enum Outcome {
         case success(Bool)
-        case error(Int)
+        case added(String)
+        case error(Int, String?)
     }
 
     let id: Int
@@ -476,10 +623,17 @@ private struct CommandReply {
                       CFGetTypeID(result) == CFBooleanGetTypeID()
                 else { return nil }
                 outcome = .success(result.boolValue)
+            case .torrentID:
+                if object["result"] is NSNull {
+                    outcome = .success(false)
+                } else {
+                    guard let id = object["result"] as? String, TorrentAddSource.isHexInfoHash(id) else { return nil }
+                    outcome = .added(id)
+                }
             }
         case let error as [String: Any]:
             guard object["result"] is NSNull, let code = Self.integer(error["code"]) else { return nil }
-            outcome = .error(code)
+            outcome = .error(code, error["message"] as? String)
         default:
             return nil
         }

@@ -205,6 +205,46 @@ final class ConnectionStore {
         }
     }
 
+    func submitAdd(
+        _ source: TorrentAddSource, downloadLocation: String?, endpoint: URL, profileRevision: Int
+    ) async throws -> TorrentAddOutcome {
+        try await submitTorrentCommand(
+            endpoint: endpoint, profileRevision: profileRevision, unsent: TorrentAddOutcome.unsent
+        ) { client, checkScope in
+            try await client.submitAdd(source, downloadLocation: downloadLocation, checkScope: checkScope)
+        }
+    }
+
+    func addDefaultLocation(endpoint: URL, profileRevision: Int) async throws -> String {
+        try await readAddSetting(endpoint: endpoint, profileRevision: profileRevision) { client in
+            try await client.addDefaultLocation()
+        }
+    }
+
+    func addFolders(in path: String, endpoint: URL, profileRevision: Int) async throws -> [String] {
+        try await readAddSetting(endpoint: endpoint, profileRevision: profileRevision) { client in
+            try await client.addFolders(in: path)
+        }
+    }
+
+    private func readAddSetting<Value>(
+        endpoint: URL, profileRevision: Int, read: (DelugeClient) async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        guard !isWorking, confirmation == nil else { throw StoreError.busy }
+        if needsKeychainRead {
+            try loadSavedConnection(publishStatus: false)
+        }
+        guard let saved, saved.endpoint.baseURL == endpoint, self.profileRevision == profileRevision else {
+            throw CancellationError()
+        }
+
+        return try await recordRead(isInspector: true) {
+            let client = try await clientForInspection(saved)
+            return try await read(client)
+        }
+    }
+
     func storageStatus(id: String, endpoint: URL, profileRevision: Int) async throws -> TorrentStorageStatus? {
         try Task.checkCancellation()
         guard !isWorking, confirmation == nil else { throw StoreError.busy }
@@ -228,7 +268,7 @@ final class ConnectionStore {
     }
 
     private func submitTorrentCommand<Value>(
-        id: String, endpoint: URL, profileRevision: Int,
+        id: String? = nil, endpoint: URL, profileRevision: Int,
         unsent: (String) -> Value,
         submit: (DelugeClient, @MainActor @Sendable () throws -> Void) async throws -> Value
     ) async throws -> Value {
@@ -247,7 +287,7 @@ final class ConnectionStore {
 
         isWorking = true
         defer { isWorking = false }
-        guard !id.isEmpty else { return unsent("The torrent ID is missing.") }
+        if let id, id.isEmpty { return unsent("The torrent ID is missing.") }
 
         let client: DelugeClient
         do {
