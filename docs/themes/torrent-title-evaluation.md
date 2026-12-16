@@ -16,4 +16,4 @@ Of 40 warm cases, 39 attempted inference. One locale (`ar-SA`) was unsupported. 
 
 ## iPhone
 
-The offline test is pending on the paired iPhone 18 Pro Max. Record its variant, measured results and network checks before enabling suggestions in Floodlight. The two-line original-name layout is available in v0.9.0.
+Title Benchmark 5 is installed on the paired iPhone 18 Pro Max running iOS 27.3. Its synthetic inputs match the Mac trial. The offline run and scoring are pending. Record the device model variant, results and network checks before enabling suggestions in Floodlight. [Floodlight v0.9.0 layout release](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0)
