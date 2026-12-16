@@ -3,6 +3,9 @@ import SwiftUI
 struct TorrentQueueView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var addPresentation: AddPresentation?
+    @State private var addNotice: AddNotice?
 
     let connection: ConnectionStore
     let model: TorrentQueueModel
@@ -11,12 +14,23 @@ struct TorrentQueueView: View {
     let openServer: () -> Void
     let openTorrent: (TorrentStatus) -> Void
 
+    private struct AddPresentation: Identifiable {
+        let id = UUID()
+        let model: TorrentAddModel
+    }
+
+    private struct AddNotice {
+        let scope: TorrentTransferActions.Scope
+        let notice: TorrentAddModel.QueueNotice
+    }
+
     private struct PollingContext: Equatable {
         let endpoint: DelugeEndpoint?
         let profileRevision: Int
         let isVisible: Bool
         let scenePhase: ScenePhase
         let isTransferRunning: Bool
+        let isAdding: Bool
     }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
@@ -27,15 +41,22 @@ struct TorrentQueueView: View {
             profileRevision: connection.profileRevision,
             isVisible: isVisible,
             scenePhase: scenePhase,
-            isTransferRunning: transfers.isRunning
+            isTransferRunning: transfers.isRunning,
+            isAdding: addPresentation != nil
         )
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Torrents")
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("torrents-title")
+                heading
+
+                if let addNotice, addNotice.scope == currentScope {
+                    statusCard(LocalizedStringKey(addNotice.notice.message), id: "queue-add-notice") {
+                        Button("Dismiss") { self.addNotice = nil }
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("queue-add-notice-dismiss")
+                    }
+                }
 
                 if context.endpoint == nil {
                     statusCard(LocalizedStringKey(connection.status.title), id: "queue-setup") {
@@ -80,18 +101,90 @@ struct TorrentQueueView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
+        .sheet(item: $addPresentation) { presentation in
+            TorrentAddView(model: presentation.model) { notice in
+                guard addPresentation?.id == presentation.id, currentScope == presentation.model.scope else {
+                    return
+                }
+                addNotice = AddNotice(scope: presentation.model.scope, notice: notice)
+                addPresentation = nil
+            }
+        }
+        .onChange(of: currentScope) { _, _ in
+            addPresentation = nil
+            addNotice = nil
+        }
         .task(id: context) {
             await poll(context)
         }
+    }
+
+    private var currentScope: TorrentTransferActions.Scope? {
+        connection.savedEndpoint.map {
+            TorrentTransferActions.Scope(endpoint: $0.baseURL, profileRevision: connection.profileRevision)
+        }
+    }
+
+    private var heading: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+
+        return layout {
+            Text("Torrents")
+                .font(.title.bold())
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("torrents-title")
+
+            if currentScope != nil {
+                Button(action: openAdd) {
+                    Label("Add Torrent", systemImage: "plus")
+                        .frame(minHeight: 36)
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .disabled(transfers.isRunning || addPresentation != nil)
+                .accessibilityIdentifier("queue-add")
+            }
+        }
+    }
+
+    private func openAdd() {
+        guard !transfers.isRunning, addPresentation == nil,
+              let endpoint = connection.savedEndpoint, let scope = currentScope else { return }
+        model.setEndpoint(endpoint, profileRevision: scope.profileRevision)
+        model.invalidateRefresh()
+        addNotice = nil
+        addPresentation = AddPresentation(model: TorrentAddModel(
+            scope: scope,
+            queue: model,
+            matchesScope: {
+                connection.savedEndpoint?.baseURL == scope.endpoint
+                    && connection.profileRevision == scope.profileRevision
+            },
+            submit: { source, location in
+                try await connection.submitAdd(
+                    source, downloadLocation: location, endpoint: scope.endpoint, profileRevision: scope.profileRevision
+                )
+            },
+            snapshot: { try await connection.snapshot() },
+            readDefault: {
+                try await connection.addDefaultLocation(endpoint: scope.endpoint, profileRevision: scope.profileRevision)
+            },
+            readFolders: { path in
+                try await connection.addFolders(in: path, endpoint: scope.endpoint, profileRevision: scope.profileRevision)
+            }
+        ))
     }
 
     private func poll(_ context: PollingContext) async {
         guard !Task.isCancelled, context.profileRevision == connection.profileRevision else { return }
         model.setEndpoint(context.endpoint, profileRevision: context.profileRevision)
         guard context.endpoint != nil, context.isVisible, context.scenePhase == .active,
-              !context.isTransferRunning else { return }
+              !context.isTransferRunning, !context.isAdding else { return }
 
-        while !Task.isCancelled, !transfers.isRunning, context.profileRevision == connection.profileRevision {
+        while !Task.isCancelled, !transfers.isRunning, addPresentation == nil,
+              context.profileRevision == connection.profileRevision {
             let completed = await model.refresh { try await connection.snapshot() }
             if completed, model.problem?.requiresServer == true { return }
             do {
