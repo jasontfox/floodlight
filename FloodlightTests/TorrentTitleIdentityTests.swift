@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class TorrentTitleIdentityTests: XCTestCase {
     private let endpoint = URL(string: "http://example.local")!
-    private let hash = "abcd"
+    private let torrentID = "abcd"
 
     func testApprovalRequiresAnExactOriginalName() async throws {
         let original = " Café.Release "
@@ -58,7 +58,7 @@ final class TorrentTitleIdentityTests: XCTestCase {
         let model = TorrentInspectorModel(row: row(named: original), endpoint: endpoint, friendlyTitles: store) {
             id, url, request in
             XCTAssertEqual(request, .status(keys: ["hash", "name"]))
-            XCTAssertEqual(id, self.hash)
+            XCTAssertEqual(id, self.torrentID)
             XCTAssertEqual(url, self.endpoint)
             count += 1
             switch count {
@@ -152,6 +152,6 @@ final class TorrentTitleIdentityTests: XCTestCase {
     }
 
     private func row(named name: String = "Café.Release") -> TorrentStatus {
-        TorrentStatus(id: hash, name: name, state: "Paused", progress: 0, downloadRate: nil, uploadRate: nil, eta: nil)
+        TorrentStatus(id: torrentID, name: name, state: "Paused", progress: 0, downloadRate: nil, uploadRate: nil, eta: nil)
     }
 }
