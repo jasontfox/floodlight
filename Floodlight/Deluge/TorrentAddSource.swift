@@ -34,6 +34,19 @@ enum TorrentAddSource: Equatable, Sendable {
         return .url(link)
     }
 
+    var previewName: String? {
+        switch self {
+        case .file(_, let data):
+            return TorrentMetainfoName.read(from: data)
+        case .magnet(let link):
+            guard let name = URLComponents(string: link)?.queryItems?.first(where: { $0.name == "dn" })?.value
+            else { return nil }
+            return TorrentMetainfoName.validated(name)
+        case .url:
+            return nil
+        }
+    }
+
     var isValid: Bool { validated != nil }
 
     var validated: Self? {

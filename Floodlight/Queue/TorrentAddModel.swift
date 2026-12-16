@@ -18,6 +18,12 @@ final class TorrentAddModel {
         }
     }
 
+    enum TitlePreview: Equatable {
+        case waitingForName
+        case preparing(original: String)
+        case ready(original: String, converted: String?)
+    }
+
     private enum SourceChoice {
         case file, link
     }
@@ -29,6 +35,8 @@ final class TorrentAddModel {
     private let snapshot: () async throws -> TorrentSnapshot
     private let readDefault: () async throws -> String
     private let readFolders: (String) async throws -> [String]
+    private let suggestTitle: (String) async throws -> String?
+    private var isTitlePreviewClosed = false
 
     private var choice: SourceChoice?
     private var file: TorrentAddSource?
@@ -49,7 +57,20 @@ final class TorrentAddModel {
     private(set) var requiresQueueCheck = false
     private(set) var feedback: String?
 
-    var link = ""
+    private(set) var titlePreview: TitlePreview = .waitingForName
+    private(set) var titlePreviewRequest = UUID()
+    private(set) var usesOriginalTitle = false
+    var hasTitleSource: Bool { source != nil }
+
+    var link = "" {
+        didSet {
+            guard usesLink else { return }
+            let validated = TorrentAddSource.link(link)
+            if TorrentAddSource.link(oldValue) != validated {
+                resetTitlePreview(original: validated?.previewName)
+            }
+        }
+    }
     var usesFile: Bool { choice == .file }
     var usesLink: Bool { choice == .link }
     var hasInvalidLink: Bool {
@@ -87,7 +108,8 @@ final class TorrentAddModel {
         submit: @escaping (TorrentAddSource, String?) async throws -> TorrentAddOutcome,
         snapshot: @escaping () async throws -> TorrentSnapshot,
         readDefault: @escaping () async throws -> String,
-        readFolders: @escaping (String) async throws -> [String]
+        readFolders: @escaping (String) async throws -> [String],
+        suggestTitle: @escaping (String) async throws -> String? = { try await TorrentTitleSuggestion.suggest(for: $0) }
     ) {
         self.scope = scope
         self.queue = queue
@@ -96,11 +118,14 @@ final class TorrentAddModel {
         self.snapshot = snapshot
         self.readDefault = readDefault
         self.readFolders = readFolders
+        self.suggestTitle = suggestTitle
     }
 
     func selectLink() {
         guard canEdit, !isReadingFile else { return }
+        let wasUsingFile = usesFile
         choice = .link
+        if wasUsingFile, file != nil { resetTitlePreview(original: source?.previewName) }
         file = nil
         fileProblem = nil
         feedback = nil
@@ -108,7 +133,9 @@ final class TorrentAddModel {
 
     func selectFile() {
         guard canEdit, !isReadingFile else { return }
+        let hadLink = usesLink && source != nil
         choice = .file
+        if hadLink { resetTitlePreview(original: nil) }
         link = ""
         feedback = nil
     }
@@ -116,7 +143,7 @@ final class TorrentAddModel {
     func setFile(name: String, data: Data) {
         guard canEdit, usesFile else { return }
         let selected = TorrentAddSource.file(name: name, data: data)
-        file = selected.isValid ? selected : nil
+        updateFile(selected.validated)
         if data.isEmpty {
             fileProblem = String(localized: "The selected file is empty.")
         } else if data.count > TorrentAddSource.maximumFileSize {
@@ -128,13 +155,12 @@ final class TorrentAddModel {
 
     func fileImportFailed() {
         guard canEdit, usesFile else { return }
-        file = nil
+        updateFile(nil)
         fileProblem = String(localized: "Could not read the selected file.")
     }
 
     func importFile(_ url: URL) async {
         guard canEdit, usesFile, !isReadingFile else { return }
-        file = nil
         fileProblem = nil
         isReadingFile = true
         defer { isReadingFile = false }
@@ -170,6 +196,61 @@ final class TorrentAddModel {
         } catch {
             if !Task.isCancelled { fileImportFailed() }
         }
+    }
+
+    private func updateFile(_ selected: TorrentAddSource?) {
+        guard file != selected else { return }
+        file = selected
+        resetTitlePreview(original: selected?.previewName)
+    }
+
+    private func resetTitlePreview(original: String?) {
+        guard !isTitlePreviewClosed else { return }
+        usesOriginalTitle = false
+        titlePreview = original.map { .preparing(original: $0) } ?? .waitingForName
+        titlePreviewRequest = UUID()
+    }
+
+    func chooseOriginalTitle(_ original: Bool) {
+        guard canEdit, hasTitleSource, !isTitlePreviewClosed else { return }
+        usesOriginalTitle = original
+    }
+
+    func prepareTitlePreview(for request: UUID) async {
+        guard canPublishTitlePreview(request),
+              case .preparing(let original) = titlePreview else { return }
+        let converted: String?
+        do {
+            if case .magnet = source {
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            guard canPublishTitlePreview(request) else { return }
+            converted = try await suggestTitle(original)
+        } catch is CancellationError {
+            return
+        } catch {
+            converted = nil
+        }
+        guard canPublishTitlePreview(request) else { return }
+        titlePreview = .ready(original: original, converted: converted)
+        if converted == nil { usesOriginalTitle = true }
+    }
+
+    private func canPublishTitlePreview(_ request: UUID) -> Bool {
+        !Task.isCancelled && !isTitlePreviewClosed && request == titlePreviewRequest && matchesScope()
+    }
+
+    func cancelTitlePreview() {
+        isTitlePreviewClosed = true
+        titlePreviewRequest = UUID()
+    }
+
+    private var newTitle: NewTorrentTitle {
+        if usesOriginalTitle { return .original }
+        if case .ready(let original, let converted) = titlePreview {
+            return .converted(original: original, suggestion: converted)
+        }
+        return .converted(original: nil, suggestion: nil)
     }
 
     func chooseCustomLocation(_ custom: Bool) {
@@ -240,6 +321,7 @@ final class TorrentAddModel {
     func submit() async -> QueueNotice? {
         guard canSubmit, let source else { return nil }
         let downloadLocation = usesCustomLocation ? path : nil
+        let title = newTitle
         feedback = nil
         isRunning = true
         defer { isRunning = false }
@@ -250,6 +332,8 @@ final class TorrentAddModel {
             }
             switch outcome {
             case .added(let id):
+                try checkCurrent()
+                queue.registerNewTitle(title, id: id, scope: scope)
                 return try await refresh(addedID: id)
             case .duplicate:
                 feedback = String(localized: "This torrent is already in Deluge or is being added.")
