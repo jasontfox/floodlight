@@ -8,7 +8,7 @@ Show Source, Display title, and Download location in separate sections. Automati
 
 For an HTTP(S) URL, unnamed magnet, or file without a readable name, show the title choice and say the name will appear after Deluge reads the metadata. Let Deluge fetch links through the existing Add flow. The model receives the name alone. Retain the original if there is no useful suggestion.
 
-After Deluge confirms a new torrent, save the selected friendly title locally using the confirmed torrent ID and exact server name. Reuse the preview when the names match. Otherwise use the confirmed original name as the source for one conversion. When metadata is pending, wait for it through the current connection’s queue refreshes. Keep pending title work in memory for that active connection. For **Use original**, clear a previously saved display title for that exact torrent and name if present. Keep Deluge’s original name and add options intact. A title save failure reports separate feedback after the torrent is added.
+After Deluge confirms a new torrent, save the selected friendly title locally using the confirmed torrent ID and exact server name. Reuse the preview when the names match. With Use converted selected, use the confirmed original name as the source for one conversion when it differs from the preview or no preview was ready. When metadata is pending, wait for Deluge to report a positive file count and a name through the current connection’s queue refreshes. Let that first ready name replace a provisional display name before applying rename protection. Keep pending title work in memory for that active connection. For **Use original**, clear a previously saved display title for that exact torrent and name if present, then stop title work. Keep Deluge’s original name and add options intact. A title save failure reports separate feedback after the torrent is added.
 
 ## Full Name
 
@@ -16,6 +16,6 @@ Show the saved title and exact original name in one bordered card with a divider
 
 ## Alternatives and safeguards
 
-Co-locating the names makes the Default and Original choices easy to compare. The navy and separate-card alternatives emphasize presentation over comparison. Waiting until after every add would take away the pre-add choice for files and named magnets. Fetching URLs up front would add network work and duplicate Deluge’s handling.
+Co-locating the names makes the converted and original choices easy to compare. The navy and separate-card alternatives emphasize presentation over comparison. Waiting until after every add would take away the pre-add choice for files and named magnets. Fetching URLs up front would add network work and duplicate Deluge’s handling.
 
 Attach a title only after a confirmed add. Cancel pending work on connection changes, observed removal or rename. Ignore placeholder names while metadata is pending. Keep a manually approved title if it was saved while automatic conversion was underway. Duplicate and unconfirmed adds create no title work. Test file, magnet and URL paths, both name choices, unavailable conversion, delayed metadata, scope changes, and the saved and unsaved Full Name states.
