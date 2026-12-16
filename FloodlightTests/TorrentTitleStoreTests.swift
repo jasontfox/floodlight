@@ -4,7 +4,7 @@ import XCTest
 
 final class TorrentTitleStoreTests: XCTestCase {
     @MainActor
-    func testReopenIsolatesServerTorrentAndExactOriginalBytes() throws {
+    func testReopenIsolatesServerTorrentAndExactOriginalBytes() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = try XCTUnwrap(URL(string: "https://Example.local:443/deluge/"))
@@ -21,6 +21,7 @@ final class TorrentTitleStoreTests: XCTestCase {
         let store = TorrentTitleStore(directory: directory)
         XCTAssertNil(store.title(for: original))
         try store.set("Café", for: original)
+        XCTAssertEqual(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         try store.set("Another server", for: otherServer)
 
         let reopened = TorrentTitleStore(directory: directory)
@@ -36,7 +37,7 @@ final class TorrentTitleStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testFailedWriteAndRemovalPreservePriorTitle() throws {
+    func testFailedWriteAndRemovalPreservePriorTitle() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = try XCTUnwrap(URL(string: "https://example.local"))
@@ -59,7 +60,7 @@ final class TorrentTitleStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testUnsupportedVersionBlocksWritesUntilForgetAndPreservesOtherServer() throws {
+    func testUnsupportedVersionBlocksWritesUntilForgetAndPreservesOtherServer() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = try XCTUnwrap(URL(string: "https://example.local"))
@@ -93,7 +94,7 @@ final class TorrentTitleStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testDirectoryReadFailureBlocksWritesAfterPathIsRestored() throws {
+    func testDirectoryReadFailureBlocksWritesAfterPathIsRestored() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let endpoint = try XCTUnwrap(URL(string: "https://example.local"))
