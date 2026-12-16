@@ -16,6 +16,7 @@ struct TorrentInspectorMoreView: View {
     let presentation: InspectorPresentation
 
     let storageControls: TorrentStorageControls
+    let showOriginalName: () -> Void
 
     private let sections: [InspectorSection] = [.metadata, .storage, .options, .pieces, .additional]
 
@@ -58,6 +59,18 @@ struct TorrentInspectorMoreView: View {
                     if expanded {
                         if section == .storage {
                             storageControls
+                        }
+                        if section == .metadata {
+                            Button(action: showOriginalName) {
+                                Text("Original name")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(palette.accent)
+                            .accessibilityIdentifier("inspector-original-name")
                         }
                         TorrentInspectorSectionView(
                             model: model, presentation: presentation, section: section
