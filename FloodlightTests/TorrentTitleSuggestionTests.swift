@@ -5,6 +5,25 @@ final class TorrentTitleSuggestionTests: XCTestCase {
     @MainActor
     func testCleanupPreservesIdentityAndRemovesRecognizedMetadata() async throws {
         let examples = [
+            ("Harbor.Lights.2024.1080p.AMZN.WEB-DL.DDP5.1.H264-Example.mkv", "Harbor Lights 2024"),
+            ("Harbor.Lights.2024.1440i.AmZn.wEb.RiP.Dd+5.1.2.h.264.m4v", "Harbor Lights 2024"),
+            ("Nacre.2023[DSNP WEB-DL DTS-HD MA 7.1 H.265-A_B-1].m2ts", "Nacre 2023"),
+            ("Nacre.2023[ATVP WEB.DL AV1 HDR10+].webm", "Nacre 2023"),
+            ("Nacre.2023.UHD.12bit.HMAX.Blu-Ray.TrueHD.7.1.Atmos.mov", "Nacre 2023"),
+            ("Currents.2.0.HULU.AC3.2.0.EAC3.5.1.AAC2.0.DTS5.1.flac", "Currents 2.0"),
+            ("Currents.DTS-HD.H264.mkv", "Currents"),
+            ("Currents.FLAC.mp3", "Currents"),
+            ("Currents.2024.m4a", "Currents 2024"),
+            ("Currents.2024.wav", "Currents 2024"),
+            ("Currents.2024.epub", "Currents 2024"),
+            ("Currents.2024.cbz", "Currents 2024"),
+            ("AMZN.Stories.2024", "AMZN Stories 2024"),
+            ("Stories.AMZNian.2024.DDP5.1st.mkv", "Stories AMZNian 2024 DDP5.1st"),
+            ("Stories.2024.AMZNian.1080p.mkv", "Stories 2024 AMZNian"),
+            ("Stories.2024.[Extended Cut H264].mkv", "Stories 2024 [Extended Cut H264]"),
+            ("Stories.2024.H264-Group.pdf", "Stories 2024 H264-Group"),
+            ("Stories.2024.H264-Group.WEB-DL.mkv", "Stories 2024 H264-Group"),
+            ("Stories.2024.H264-abcdefghijklmnopqrstuvwxy.mkv", "Stories 2024 H264-abcdefghijklmnopqrstuvwxy"),
             ("Northern.Lights.S02E03.1080p.WEB-DL.mkv", "Northern Lights S02E03"),
             ("Quill_Season.2024.2160p.[HEVC].[HDR].10bit.mp4", "Quill Season 2024"),
             ("[Copy] Atlas.2.0-rc.1.x86_64.600dpi.sha256.tar.gz", "Atlas 2.0-rc.1 x86_64"),
@@ -29,6 +48,21 @@ final class TorrentTitleSuggestionTests: XCTestCase {
             }
             XCTAssertEqual(result, expected, original)
         }
+    }
+
+    @MainActor
+    func testAcceptsYearStylingAndRejectsRestoredReleaseMetadata() async throws {
+        let original = "Harbor.Lights.2024.1080p.AMZN.WEB-DL.DDP5.1.H264-Example.mkv"
+        let styled = try await TorrentTitleSuggestion.suggest(for: original) { cleaned in
+            XCTAssertEqual(cleaned, "Harbor Lights 2024")
+            return "Harbor Lights (2024)"
+        }
+        XCTAssertEqual(styled, "Harbor Lights (2024)")
+
+        let restoredTag = try await TorrentTitleSuggestion.suggest(for: original) { _ in
+            "Harbor Lights (2024) WEB-DL"
+        }
+        XCTAssertEqual(restoredTag, "Harbor Lights 2024")
     }
 
     @MainActor

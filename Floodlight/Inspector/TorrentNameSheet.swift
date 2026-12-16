@@ -50,15 +50,15 @@ struct TorrentNameSheet: View {
                 } label: {
                     Text("Copy name")
                         .font(.body.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.accent)
-                .background(palette.surface)
+                .buttonStyle(.bordered)
                 .accessibilityIdentifier("torrent-name-sheet-copy")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(palette.surface)
             }
             .navigationTitle("Original name")
             .navigationBarTitleDisplayMode(.inline)
@@ -96,31 +96,21 @@ struct TorrentNameSheet: View {
                     if title == nil { feedback = String(localized: "No title suggestion found.") }
                 }
             }
+            .buttonStyle(.bordered)
 
             if let preview {
                 titleValue("Suggested title", preview, id: "torrent-name-sheet-preview")
-                titleButton("Use title", id: "torrent-name-sheet-use-title") {
-                    run {
-                        let didSave = try await model.approveTitle(preview, for: scope, isPresented: { isPresented })
-                        try Task.checkCancellation()
-                        self.preview = nil
-                        if !didSave {
-                            feedback = String(localized: "The torrent changed.")
-                        }
-                    }
-                }
             }
 
-            if model.friendlyTitle != nil {
-                titleButton("Use original name", id: "torrent-name-sheet-use-original") {
-                    feedback = nil
-                    do {
-                        try model.clearTitle(for: scope)
-                        preview = nil
-                    } catch is CancellationError {
-                        invalidate()
-                    } catch {
-                        feedback = String(localized: "Could not clear the saved title.")
+            if preview != nil || model.friendlyTitle != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        approvalActions(for: scope)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        approvalActions(for: scope)
                     }
                 }
             }
@@ -131,6 +121,40 @@ struct TorrentNameSheet: View {
             }
         }
         .disabled(!canEdit || task != nil)
+    }
+
+    @ViewBuilder
+    private func approvalActions(for scope: TorrentInspectorModel.TitleScope) -> some View {
+        if let preview {
+            titleButton("Use title", id: "torrent-name-sheet-use-title") {
+                run {
+                    let didSave = try await model.approveTitle(preview, for: scope, isPresented: { isPresented })
+                    try Task.checkCancellation()
+                    self.preview = nil
+                    if !didSave {
+                        feedback = String(localized: "The torrent changed.")
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.action)
+            .foregroundStyle(palette.actionText)
+        }
+
+        if model.friendlyTitle != nil {
+            titleButton("Use original name", id: "torrent-name-sheet-use-original") {
+                feedback = nil
+                do {
+                    try model.clearTitle(for: scope)
+                    preview = nil
+                } catch is CancellationError {
+                    invalidate()
+                } catch {
+                    feedback = String(localized: "Could not clear the saved title.")
+                }
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     private func titleValue(_ label: LocalizedStringKey, _ title: String, id: String) -> some View {
@@ -148,7 +172,9 @@ struct TorrentNameSheet: View {
         Button(action: action) {
             Text(title)
                 .font(.body.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier(id)
