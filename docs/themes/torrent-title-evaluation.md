@@ -26,10 +26,16 @@ A second candidate constructs titles by removing recognized release tags and cha
 
 Using the same parser without a model produced 34 usable titles. The model chose the shortest candidate in all 33 accepted cases. Cleanup also worked for the Arabic case, where the model reported the locale unsupported. A separate Mac check on nine new names found no quality advantage from model selection. The parser accounts for the gain over the original rules baseline.
 
+## Cleanup followed by a model rewrite
+
+In the connected iPhone trial, deterministic cleanup produced 34 usable titles from 34 noisy inputs. The model rewrote 18 inputs. Validation accepted 11 revisions and rejected seven for changing content, including five that rewrote exact episode identifiers. Ten accepted revisions improved formatting by review, mainly by placing years in parentheses. The other changed bracket style without improving readability. Accepted revisions preserved marked identity and introduced no new facts.
+
+Using cleanup whenever the model produced an identical result, failed validation, or was unavailable kept the result at 34 of 34 usable titles. The model added no usable cases. It returned 39 of 40 warm responses within three seconds, with a median of 0.32 seconds. The scoring uses the original frozen rules baseline because the hybrid harness also changed its own diagnostic copy of that cleanup.
+
 The two-line original-name layout is available in [Floodlight v0.9.0](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0).
 
 ## Apple Private Cloud Compute
 
 Apple provides a cloud Foundation Model on iOS 27 or later for Apple Intelligence-capable devices. Eligible App Store Small Business Program members below Apple's two-million first-time-download threshold can use it without a cloud API charge once Apple grants the managed entitlement. Users have a daily request quota. iCloud+ can increase their allowance. The four local provisioning profiles checked had no PCC entitlement, so this evaluation made no cloud requests. [Developer eligibility](https://developer.apple.com/private-cloud-compute/) · [Quota and API behavior](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute)
 
-PCC sends the prompt off the phone. Apple documents encrypted requests to verified servers and processing without retaining request data after serving it. A synthetic-only benchmark would be appropriate if access is already available and a harder title corpus shows an unmet need. A product option would require a separate decision about Floodlight's local-network design and explicit consent before sending a real torrent name. [PCC security and privacy design](https://security.apple.com/documentation/private-cloud-compute/)
+PCC sends the prompt off the phone. Apple documents encrypted requests to verified servers and processing without retaining request data after serving it. Cloud models are out of scope for Floodlight. [PCC security and privacy design](https://security.apple.com/documentation/private-cloud-compute/)
