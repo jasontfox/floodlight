@@ -22,21 +22,27 @@ struct TorrentAddView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                sourceSection
-                    .disabled(!model.canEdit || busy || selectedFile != nil)
-                titleSection
-                    .disabled(!model.hasTitleSource || !model.canEdit || busy || selectedFile != nil)
-                locationSection
-                    .disabled(!model.canEdit || busy)
-                if let feedback = model.feedback {
-                    Section {
-                        Text(feedback)
-                            .accessibilityIdentifier("add-feedback")
+            ScrollViewReader { scroll in
+                Form {
+                    sourceSection
+                        .disabled(!model.canEdit || busy || selectedFile != nil)
+                    titleSection
+                        .disabled(!model.hasTitleSource || !model.canEdit || busy || selectedFile != nil)
+                    locationSection
+                        .disabled(!model.canEdit || busy)
+                    if let feedback = model.feedback {
+                        Section {
+                            Text(feedback)
+                                .accessibilityIdentifier("add-feedback")
+                                .id("add-feedback")
+                        }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .onChange(of: model.feedback) { _, feedback in
+                    if feedback != nil { scroll.scrollTo("add-feedback", anchor: .bottom) }
+                }
             }
-            .scrollContentBackground(.hidden)
             .background(palette.background.ignoresSafeArea())
             .foregroundStyle(palette.primaryText)
             .safeAreaInset(edge: .bottom, spacing: 0) {
