@@ -8,6 +8,7 @@ struct TorrentAddView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Bindable var model: TorrentAddModel
     let finish: (TorrentAddModel.QueueNotice) -> Void
 
@@ -39,6 +40,7 @@ struct TorrentAddView: View {
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
                 .onChange(of: model.feedback) { _, feedback in
                     if feedback != nil { scroll.scrollTo("add-feedback", anchor: .bottom) }
                 }
@@ -155,17 +157,32 @@ struct TorrentAddView: View {
                         case .preparing:
                             ProgressView("Preparing title…")
                         case .ready(_, let converted):
-                            if let converted {
-                                Text(verbatim: converted)
-                                    .font(.headline)
-                                    .foregroundStyle(palette.primaryText)
-                            } else {
+                            if converted == nil {
                                 Text("No title suggestion found.")
                             }
                         }
                     }
                 }
                 .disabled(!canChooseConvertedTitle)
+
+                if model.convertedTitle != nil {
+                    TextField("Converted display title", text: Binding(
+                        get: { model.convertedTitle ?? "" },
+                        set: model.editConvertedTitle
+                    ), axis: .vertical)
+                    .font(.headline)
+                    .lineLimit(1...3)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .background(palette.background, in: .rect(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border)
+                    }
+                    .disabled(model.usesOriginalTitle)
+                    .accessibilityLabel("Converted display title")
+                    .accessibilityIdentifier("add-title-converted-field")
+                }
 
                 titleChoice("Use original", original: true, id: "add-title-original") {
                     switch model.titlePreview {
@@ -253,18 +270,22 @@ struct TorrentAddView: View {
 
     private var sourceSection: some View {
         card("Source") {
-            sourceButton(model.fileName == nil ? "Choose .torrent File" : "Change file") {
-                model.selectFile()
-                showsImporter = true
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                sourceButton("File", icon: "doc", selected: model.usesFile) {
+                    model.selectFile()
+                    showsImporter = true
+                }
+                .accessibilityIdentifier("add-source-file")
+
+                sourceButton("URL", icon: "link", selected: model.usesLink) {
+                    model.selectLink()
+                }
+                .accessibilityIdentifier("add-source-link")
             }
             .disabled(model.isReadingFile)
-            .accessibilityIdentifier("add-source-file")
-            .accessibilityAddTraits(model.usesFile ? .isSelected : [])
-
-            sourceButton("URL or magnet link") { model.selectLink() }
-                .disabled(model.isReadingFile)
-                .accessibilityIdentifier("add-source-link")
-                .accessibilityAddTraits(model.usesLink ? .isSelected : [])
 
             if model.usesFile {
                 if let name = model.fileName {
@@ -299,15 +320,27 @@ struct TorrentAddView: View {
         }
     }
 
-    private func sourceButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    private func sourceButton(
+        _ title: LocalizedStringKey,
+        icon: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Text(title)
+            Label(title, systemImage: icon)
                 .font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 44)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(palette.accent)
+                .background(selected ? palette.selectedControl : palette.background, in: .capsule)
+                .overlay {
+                    Capsule().strokeBorder(selected ? palette.accent : palette.border)
+                }
+                .contentShape(.capsule)
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var locationSection: some View {
