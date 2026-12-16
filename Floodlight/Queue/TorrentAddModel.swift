@@ -60,7 +60,13 @@ final class TorrentAddModel {
     private(set) var titlePreview: TitlePreview = .waitingForName
     private(set) var titlePreviewRequest = UUID()
     private(set) var usesOriginalTitle = false
+    private var editedTitle: String?
     var hasTitleSource: Bool { source != nil }
+
+    var convertedTitle: String? {
+        guard case .ready(_, let suggestion) = titlePreview else { return nil }
+        return editedTitle ?? suggestion
+    }
 
     var link = "" {
         didSet {
@@ -207,6 +213,7 @@ final class TorrentAddModel {
     private func resetTitlePreview(original: String?) {
         guard !isTitlePreviewClosed else { return }
         usesOriginalTitle = false
+        editedTitle = nil
         titlePreview = original.map { .preparing(original: $0) } ?? .waitingForName
         titlePreviewRequest = UUID()
     }
@@ -214,6 +221,12 @@ final class TorrentAddModel {
     func chooseOriginalTitle(_ original: Bool) {
         guard canEdit, hasTitleSource, !isTitlePreviewClosed else { return }
         usesOriginalTitle = original
+    }
+
+    func editConvertedTitle(_ title: String) {
+        guard canEdit, !isTitlePreviewClosed, !usesOriginalTitle,
+              case .ready(_, let suggestion?) = titlePreview else { return }
+        editedTitle = suggestion.utf8.elementsEqual(title.utf8) ? nil : title
     }
 
     func prepareTitlePreview(for request: UUID) async {
@@ -247,6 +260,10 @@ final class TorrentAddModel {
 
     private var newTitle: NewTorrentTitle {
         if usesOriginalTitle { return .original }
+        if let editedTitle {
+            let title = editedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? .original : .edited(title)
+        }
         if case .ready(let original, let converted) = titlePreview {
             return .converted(original: original, suggestion: converted)
         }

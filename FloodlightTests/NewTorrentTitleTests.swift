@@ -83,6 +83,15 @@ final class NewTorrentTitleTests: XCTestCase {
         XCTAssertEqual(fixture.title("Ready"), "Manual title")
     }
 
+    func testManualSetAfterRegistrationWinsOverEditedChoice() throws {
+        let fixture = try Fixture()
+        fixture.register(.edited("Edited preview"))
+        fixture.apply("Ready", count: 0)
+        try fixture.store.set("Manual title", for: fixture.key("Ready"))
+        fixture.apply("Ready", count: 1)
+        XCTAssertEqual(fixture.title("Ready"), "Manual title")
+    }
+
     func testConvertedChoicePreservesSavedTitle() throws {
         let fixture = try Fixture()
         try fixture.store.set("Saved title", for: fixture.key("Ready"))
