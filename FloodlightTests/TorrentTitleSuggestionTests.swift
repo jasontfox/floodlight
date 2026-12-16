@@ -18,6 +18,14 @@ final class TorrentTitleSuggestionTests: XCTestCase {
             ("Currents.2024.epub", "Currents 2024"),
             ("Currents.2024.cbz", "Currents 2024"),
             ("AMZN.Stories.2024", "AMZN Stories 2024"),
+            ("The.Agency.2024.S02.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb", "The Agency 2024 S02"),
+            ("The.Agency.2024.S02[AMZN H.264-NTb]", "The Agency 2024 S02"),
+            ("Stories.2024.H.264-NTb", "Stories 2024 H 264-NTb"),
+            ("Stories.2024.AMZN.H.264-NTb.pdf", "Stories 2024 AMZN H 264-NTb"),
+            ("Stories.2024.AMZNian.H.264-NTb", "Stories 2024 AMZNian H 264-NTb"),
+            ("Stories.2024.AMZN.H.264-NTb.WEB-DL", "Stories 2024 AMZN H 264-NTb"),
+            ("Stories.2024[H.264-NTb]", "Stories 2024[H 264-NTb]"),
+            ("Stories.2024[AMZN H.264-NTb].pdf", "Stories 2024[AMZN H 264-NTb]"),
             ("Stories.AMZNian.2024.DDP5.1st.mkv", "Stories AMZNian 2024 DDP5.1st"),
             ("Stories.2024.AMZNian.1080p.mkv", "Stories 2024 AMZNian"),
             ("Stories.2024.[Extended Cut H264].mkv", "Stories 2024 [Extended Cut H264]"),
@@ -63,6 +71,18 @@ final class TorrentTitleSuggestionTests: XCTestCase {
             "Harbor Lights (2024) WEB-DL"
         }
         XCTAssertEqual(restoredTag, "Harbor Lights 2024")
+    }
+
+    @MainActor
+    func testStylesExtensionlessYearAndPreservesSeason() async throws {
+        let original = "The.Agency.2024.S02.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb"
+        let styled = try await TorrentTitleSuggestion.suggest(for: original) { _ in "The Agency (2024) S02" }
+        XCTAssertEqual(styled, "The Agency (2024) S02")
+
+        for candidate in ["The Agency (2024)", "The Agency (2024) S02 H.264"] {
+            let result = try await TorrentTitleSuggestion.suggest(for: original) { _ in candidate }
+            XCTAssertEqual(result, "The Agency 2024 S02", candidate)
+        }
     }
 
     @MainActor
