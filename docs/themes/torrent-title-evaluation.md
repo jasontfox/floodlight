@@ -16,4 +16,8 @@ Of 40 warm cases, 39 attempted inference. One locale (`ar-SA`) was unsupported. 
 
 ## iPhone
 
-Title Benchmark 5 is installed on the paired iPhone 18 Pro Max running iOS 27.3. Its synthetic inputs match the Mac trial. The offline run and scoring are pending. Record the device model variant, results and network checks before enabling suggestions in Floodlight. [Floodlight v0.9.0 layout release](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0)
+Title Benchmark 5 completed on the iPhone 18 Pro Max running iOS 27.3 (24C69) with AFM 3 Core Advanced. The harness reported an unsatisfied network path at the start and end. It returned 39 of 40 warm responses within three seconds. The first request took 1.54 seconds and the warm median was 0.36 seconds. The Arabic case was unsupported.
+
+The candidate **failed the quality gate**. It produced 13 usable titles out of 34 noisy names, compared with 27 for rules-only cleanup. Validation rejected 25 outputs, including 11 with changed identity tokens and eight with added or reordered words. One of the 14 displayed proposals still lost a meaningful title word. For `[Galena] Tidal.Office.S01E02.1080p.HEVC.10bit.mkv`, it proposed `Galena Tidal S01E02` and dropped `Office`. The difference from the Mac result makes the device trial necessary.
+
+Evaluate whether the model can choose which recognized release tags to remove while the app keeps the original title words. Compare with applying the same cleanup rules alone. The two-line original-name layout is available in [Floodlight v0.9.0](https://github.com/jasontfox/floodlight/releases/tag/v0.9.0).
