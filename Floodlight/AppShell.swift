@@ -13,7 +13,9 @@ struct AppShell: View {
         _appearance = appearance
         self.connection = connection
 
-        let queue = TorrentQueueModel()
+        let queue = TorrentQueueModel(friendlyTitles: connection.friendlyTitles, matchesLiveScope: { scope in
+            connection.savedEndpoint?.baseURL == scope.endpoint && connection.profileRevision == scope.profileRevision
+        })
         _queue = State(initialValue: queue)
         _transfers = State(initialValue: TorrentTransferActions(
             queue: queue,
@@ -118,7 +120,8 @@ struct AppShell: View {
                   transfers.matchesCurrentScope(observation.scope) else { return }
             selectedTorrent = nil
         }
-        .onChange(of: connection.profileRevision) { _, _ in
+        .onChange(of: connection.profileRevision) { _, revision in
+            queue.setEndpoint(connection.savedEndpoint, profileRevision: revision)
             transfers.connectionDidChange()
             selectedTorrent = nil
         }
