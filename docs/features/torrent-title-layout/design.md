@@ -10,7 +10,7 @@ When the inspector heading is clipped, show **Full name** below it. Keep the act
 
 ## Full name sheet
 
-Show the exact name Deluge supplied in selectable text. Keep the name vertically scrollable, with **Copy name** and **Done** reachable even at accessibility text sizes. Copy the original string verbatim. Derive the title and sheet from the inspector's current server name, with the last known name still available in the removed-torrent view. Close the sheet if the inspector closes or its connection changes.
+Show the exact name Deluge supplied in selectable text. Wrap long words and filenames at the available width and keep the name vertically scrollable, with **Copy name** and **Done** reachable even at accessibility text sizes. Copy the original string verbatim. Derive the title and sheet from the inspector's current server name, falling back to the last known name when a read fails or the torrent is removed. The removed-torrent view always offers Full name since it has no Metadata section. Close the sheet if the inspector closes or its connection changes.
 
 ## Acceptance
 
