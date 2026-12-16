@@ -170,6 +170,87 @@ final class TorrentAddTests: XCTestCase {
     }
 
     @MainActor
+    func testEditedTitleWaitsForMetadataAndUsesConfirmedNameWithoutReconversion() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let titles = TorrentTitleStore(directory: directory)
+        let (scope, queue) = try makeQueue(friendlyTitles: titles, suggestTitle: { _ in
+            XCTFail("An edited title should not be converted again")
+            return nil
+        })
+        let key = TorrentTitleStore.key(endpoint: scope.endpoint, id: id, original: "Fixture")
+        let previewKey = TorrentTitleStore.key(endpoint: scope.endpoint, id: id, original: "Preview")
+        let data = Data("d4:infod4:name7:Previewee".utf8)
+        let pendingSnapshot = makeSnapshot(state: "Downloading", fileCount: 0)
+        let model = makeModel(scope, queue, submit: { source, location in
+            XCTAssertEqual(source, .file(name: "Preview.torrent", data: data))
+            XCTAssertNil(location)
+            return .added(self.id)
+        }, snapshot: { pendingSnapshot }, suggestTitle: { name in
+            XCTAssertEqual(name, "Preview")
+            return "Suggestion"
+        })
+        model.selectFile()
+        model.setFile(name: "Preview.torrent", data: data)
+        await model.prepareTitlePreview(for: model.titlePreviewRequest)
+        XCTAssertEqual(model.convertedTitle, "Suggestion")
+        model.editConvertedTitle("  My display title\n")
+
+        let notice = await model.submit()
+        XCTAssertEqual(notice, .added)
+        XCTAssertNil(titles.title(for: key))
+        XCTAssertTrue(queue.applyTransferSnapshot(makeSnapshot(state: "Seeding", fileCount: 1), scope: scope))
+        XCTAssertEqual(titles.title(for: key), "My display title")
+        XCTAssertNil(titles.title(for: previewKey))
+    }
+
+    @MainActor
+    func testExplicitOriginalAndBlankEditedTitleUseOriginal() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let titles = TorrentTitleStore(directory: directory)
+        let (scope, queue) = try makeQueue(friendlyTitles: titles)
+        let key = TorrentTitleStore.key(endpoint: scope.endpoint, id: id, original: "Fixture")
+        let snapshot = makeSnapshot(state: "Seeding", fileCount: 1)
+
+        for chooseOriginal in [true, false] {
+            try titles.set("Saved title", for: key)
+            let model = makeModel(scope, queue, submit: { _, _ in .added(self.id) },
+                                  snapshot: { snapshot }, suggestTitle: { _ in "Suggestion" })
+            model.selectFile()
+            model.setFile(name: "Fixture.torrent", data: Data("d4:infod4:name7:Fixtureee".utf8))
+            await model.prepareTitlePreview(for: model.titlePreviewRequest)
+            model.editConvertedTitle(chooseOriginal ? "Edited" : " \n ")
+            if chooseOriginal {
+                model.chooseOriginalTitle(true)
+                XCTAssertEqual(model.convertedTitle, "Edited")
+            }
+
+            let notice = await model.submit()
+            XCTAssertEqual(notice, .added)
+            XCTAssertNil(titles.title(for: key))
+        }
+    }
+
+    @MainActor
+    func testChangingSourcesClearsEditedTitle() async throws {
+        let (scope, queue) = try makeQueue()
+        let model = makeModel(scope, queue, submit: { _, _ in .duplicate }, snapshot: {
+            throw FixtureError.failed
+        }, suggestTitle: { "Suggested \($0)" })
+        model.selectFile()
+        model.setFile(name: "First.torrent", data: Data("d4:infod4:name5:Firstee".utf8))
+        await model.prepareTitlePreview(for: model.titlePreviewRequest)
+        model.editConvertedTitle("Edited")
+        model.selectLink()
+        XCTAssertNil(model.convertedTitle)
+        model.selectFile()
+        model.setFile(name: "Second.torrent", data: Data("d4:infod4:name6:Secondee".utf8))
+        await model.prepareTitlePreview(for: model.titlePreviewRequest)
+        XCTAssertEqual(model.convertedTitle, "Suggested Second")
+    }
+
+    @MainActor
     func testOriginalChoiceClearsTitleOnlyForConfirmedAddAndBeforeRefresh() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -349,11 +430,12 @@ final class TorrentAddTests: XCTestCase {
 
     @MainActor
     private func makeQueue(
-        friendlyTitles: TorrentTitleStore? = nil
+        friendlyTitles: TorrentTitleStore? = nil,
+        suggestTitle: @escaping (String) async throws -> String? = { _ in nil }
     ) throws -> (TorrentTransferActions.Scope, TorrentQueueModel) {
         let endpoint = try DelugeEndpoint("http://example.test")
         let scope = TorrentTransferActions.Scope(endpoint: endpoint.baseURL, profileRevision: 1)
-        let queue = TorrentQueueModel(friendlyTitles: friendlyTitles)
+        let queue = TorrentQueueModel(friendlyTitles: friendlyTitles, suggestTitle: suggestTitle)
         queue.setEndpoint(endpoint, profileRevision: scope.profileRevision)
         return (scope, queue)
     }
