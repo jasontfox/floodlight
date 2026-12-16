@@ -1,0 +1,21 @@
+# Titles When Adding Torrents
+
+Use the selected [Compare both names treatment](option-c.png). Match the main view’s cool background and bordered sections. Keep lime for Add Torrent and use visible secondary buttons for title actions.
+
+## Add Torrent
+
+Show Source, Display title, and Download location in separate sections. Automatically preview a converted name from the torrent file’s embedded name or a magnet’s optional display name. Show the converted and original choices together, with **Use converted** selected by default. Keep **Use original** available. Show progress while preparing the preview. Add Torrent stays available while conversion runs whenever the current source and folder are valid. Cancel or discard a preview when the source changes or the sheet closes. [Torrent metainfo](https://www.bittorrent.org/beps/bep_0003.html) · [Magnet metadata](https://www.bittorrent.org/beps/bep_0009.html)
+
+For an HTTP(S) URL, unnamed magnet, or file without a readable name, show the title choice and say the name will appear after Deluge reads the metadata. Let Deluge fetch links through the existing Add flow. The model receives the name alone. Retain the original if there is no useful suggestion.
+
+After Deluge confirms a new torrent, save the selected friendly title locally using the confirmed torrent ID and exact server name. Reuse the preview when the names match. Otherwise use the confirmed original name as the source for one conversion. When metadata is pending, wait for it through the current connection’s queue refreshes. Keep pending title work in memory for that active connection. For **Use original**, clear a previously saved display title for that exact torrent and name if present. Keep Deluge’s original name and add options intact. A title save failure reports separate feedback after the torrent is added.
+
+## Full Name
+
+Show the saved title and exact original name in one bordered card with a divider. With a saved title, show **Copy name** and **Use original name** together when space permits and stack them at larger text sizes. **Use original name** is the sole title-changing action in that state. When a torrent has no saved title, the existing manual suggestion and approval flow is available. Keep Done in the toolbar and give both names room to wrap and scroll.
+
+## Alternatives and safeguards
+
+Co-locating the names makes the Default and Original choices easy to compare. The navy and separate-card alternatives emphasize presentation over comparison. Waiting until after every add would take away the pre-add choice for files and named magnets. Fetching URLs up front would add network work and duplicate Deluge’s handling.
+
+Attach a title only after a confirmed add. Cancel pending work on connection changes, observed removal or rename. Ignore placeholder names while metadata is pending. Keep a manually approved title if it was saved while automatic conversion was underway. Duplicate and unconfirmed adds create no title work. Test file, magnet and URL paths, both name choices, unavailable conversion, delayed metadata, scope changes, and the saved and unsaved Full Name states.
