@@ -1,0 +1,15 @@
+# Extensionless Title Cleanup Implementation
+
+Ship the [reviewed design](design.md) as v0.10.2 build 13. Create independent worktrees from the reviewed plan tip for `feature/extensionless-title-format` and `feature/extensionless-title-version`. Merge both pushed tips to `feature/extensionless-title-cleanup` before testing for release.
+
+## Formatter and unit regression
+
+Change `Floodlight/Titles/TorrentTitleSuggestion.swift` and `FloodlightTests/TorrentTitleSuggestionTests.swift` on the formatter branch. Reuse the existing recognized extension, normalized separator, technical-tag and bounded release-group patterns. A known video or audio extension keeps the existing one-tag minimum. When stripping a recognized extension made no change, require one complete technical tag and a normalized separator immediately before the tag with the attached group. Apply that prefix to the plain terminal group and the bracketed group alternative. Recognized non-media extensions still exclude both attached-group alternatives. The plain group must be the terminal suffix in the starting string. Remove the confirmed tail and let the existing scanner strip earlier recognized tags. Keep the input bounds, exact-token validation, cancellation and deterministic fallback.
+
+Add `The Agency 2024 S02` → `The Agency (2024) S02` as the model example and keep the original case and season identifier. Test that the exact user input and `The.Agency.2024.S02[AMZN H.264-NTb]` give the exact cleaned model input `The Agency 2024 S02` and that nil model output chooses that fallback. Verify the formatted output with year and season, reject proposals that drop S02 or reintroduce H.264, and preserve single-tag `Stories.2024.H.264-NTb`, non-media `Stories.2024.AMZN.H.264-NTb.pdf`, and near-match `Stories.2024.AMZNian.H.264-NTb` as title text after ordinary separator normalization. Keep existing media-file regression cases.
+
+## Version, verification and release
+
+Update only `Floodlight.xcodeproj/project.pbxproj` app Debug and Release versions to 0.10.2 build 13 on the version branch. Run `xcodebuild test -scheme Floodlight -destination "platform=iOS Simulator,id=$sim" -parallel-testing-enabled NO` over SSH to the Mac with a job-created iPhone 18 Pro Max iOS 27.2 simulator and Xcode 27.3. Run a temporary UI fixture on the same exact app source for the reported extensionless Deluge name. From More → Metadata, preview either allowed title, approve it, check Details and the queue, and verify byte-exact original through Copy name. Verify an authenticated read against isolated Deluge 2.2.0 and clean job fixtures and the simulator. Run the tuned model with the exact sample on the Mac when available.
+
+Merge into develop by PR, then cut `release/0.10.2` and merge to main by PR merge commit. Annotate that commit `v0.10.2`, publish the GitHub release, and reconcile main into develop by PR. Build from the verified tag, attempt the signed install on Structure Hit and verify version/build without launching. Verify ancestry before deleting shipped feature branches locally and remotely. Keep the release branch and tag.
