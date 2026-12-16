@@ -15,6 +15,21 @@ struct TorrentStatus: Equatable, Sendable {
     let downloadRate: Int?
     let uploadRate: Int?
     let eta: Int?
+    let fileCount: Int?
+
+    init(
+        id: String, name: String, state: String, progress: Double,
+        downloadRate: Int?, uploadRate: Int?, eta: Int?, fileCount: Int? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.progress = progress
+        self.downloadRate = downloadRate
+        self.uploadRate = uploadRate
+        self.eta = eta
+        self.fileCount = fileCount
+    }
 }
 
 actor DelugeClient {
@@ -476,7 +491,7 @@ actor DelugeClient {
     }
 
     private func readSnapshot() async throws -> TorrentSnapshot {
-        let fields = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta"]
+        let fields = ["name", "state", "progress", "download_payload_rate", "upload_payload_rate", "eta", "num_files"]
         let result: SnapshotResult = try await rpc("web.update_ui", params: [fields, [String: String]()])
         return try result.snapshot()
     }
@@ -672,11 +687,25 @@ private struct SnapshotResult: Decodable {
         let downloadRate: Int?
         let uploadRate: Int?
         let eta: Int?
+        let fileCount: Int?
 
         enum CodingKeys: String, CodingKey {
             case name, state, progress, eta
             case downloadRate = "download_payload_rate"
             case uploadRate = "upload_payload_rate"
+            case fileCount = "num_files"
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            name = try values.decode(String.self, forKey: .name)
+            state = try values.decode(String.self, forKey: .state)
+            progress = try values.decode(Double.self, forKey: .progress)
+            downloadRate = try values.decodeIfPresent(Int.self, forKey: .downloadRate)
+            uploadRate = try values.decodeIfPresent(Int.self, forKey: .uploadRate)
+            eta = try values.decodeIfPresent(Int.self, forKey: .eta)
+            let count = try? values.decode(Int.self, forKey: .fileCount)
+            fileCount = count.flatMap { $0 >= 0 ? $0 : nil }
         }
     }
 
@@ -714,7 +743,7 @@ private struct SnapshotResult: Decodable {
             return TorrentStatus(
                 id: id, name: torrent.name, state: torrent.state, progress: torrent.progress,
                 downloadRate: torrent.downloadRate, uploadRate: torrent.uploadRate,
-                eta: torrent.eta.flatMap { $0 > 0 ? $0 : nil }
+                eta: torrent.eta.flatMap { $0 > 0 ? $0 : nil }, fileCount: torrent.fileCount
             )
         }
         return TorrentSnapshot(torrents: statuses, downloadRate: stats?.downloadRate, uploadRate: stats?.uploadRate)
