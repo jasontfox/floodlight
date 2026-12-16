@@ -253,7 +253,7 @@ struct TorrentAddView: View {
 
     private var sourceSection: some View {
         card("Source") {
-            Button(model.fileName == nil ? "Choose .torrent File" : "Change file") {
+            sourceButton(model.fileName == nil ? "Choose .torrent File" : "Change file") {
                 model.selectFile()
                 showsImporter = true
             }
@@ -261,7 +261,7 @@ struct TorrentAddView: View {
             .accessibilityIdentifier("add-source-file")
             .accessibilityAddTraits(model.usesFile ? .isSelected : [])
 
-            Button("URL or magnet link") { model.selectLink() }
+            sourceButton("URL or magnet link") { model.selectLink() }
                 .disabled(model.isReadingFile)
                 .accessibilityIdentifier("add-source-link")
                 .accessibilityAddTraits(model.usesLink ? .isSelected : [])
@@ -297,6 +297,17 @@ struct TorrentAddView: View {
                 }
             }
         }
+    }
+
+    private func sourceButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
     }
 
     private var locationSection: some View {
