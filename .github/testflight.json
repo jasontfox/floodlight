@@ -7,7 +7,7 @@
   "app_target": "Floodlight",
   "configuration": "Release",
   "bundle_id": "io.github.jasontfox.floodlight",
-  "team_id": "ABCDE12345",
+  "team_id": "VKUX7MVU67",
   "runner": "xcode-27",
   "developer_dir": "/Applications/Xcode_27.2.app/Contents/Developer",
   "xcode_build": "27B52",

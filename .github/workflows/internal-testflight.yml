@@ -20,7 +20,7 @@ env:
   TESTFLIGHT_TARGET: "Floodlight"
   TESTFLIGHT_CONFIGURATION: "Release"
   TESTFLIGHT_BUNDLE_ID: "io.github.jasontfox.floodlight"
-  TESTFLIGHT_TEAM_ID: "ABCDE12345" # Draft placeholder pending confirmation of the publishing team.
+  TESTFLIGHT_TEAM_ID: "VKUX7MVU67"
   TESTFLIGHT_BUILD_OFFSET: "1000"
   TESTFLIGHT_ENCRYPTION: "manual"
   TESTFLIGHT_SIMULATOR_IOS: "27.2"
