@@ -64,9 +64,10 @@ jobs:
             exit 1
           fi
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          # The simulator app needs a code signature to use Keychain.
           xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
             -destination "platform=iOS Simulator,id=$simulator_id" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
 
   upload:
     name: Upload internal TestFlight build
