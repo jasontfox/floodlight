@@ -9,6 +9,13 @@ struct InspectorField: Identifiable, Equatable {
     let label: String
     let value: String
     let spokenValue: String
+
+    init(id: String, label: String, value: String, spokenValue: String? = nil) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.spokenValue = spokenValue ?? value
+    }
 }
 
 enum InspectorFormat {
