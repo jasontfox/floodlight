@@ -34,119 +34,182 @@ final class ConnectionStore {
         case keychain
     }
 
+    struct ProfileStorage {
+        let read: () throws -> SavedConnection?
+        let write: (SavedConnection) throws -> Void
+        let delete: () throws -> Void
+
+        static let keychain = Self(
+            read: SavedConnection.read,
+            write: { try $0.write() },
+            delete: SavedConnection.delete
+        )
+    }
+
+    private struct ServerDraft: Equatable {
+        let endpoint: DelugeEndpoint
+        let password: String
+        let name: String?
+    }
+
     var draftURL = ""
     var draftPassword = ""
+    var draftName = ""
     private(set) var status: Status = .unconfigured
     private(set) var result: String?
-    private(set) var confirmation: Confirmation?
+    private(set) var serverDraftResult: String?
     private(set) var isWorking = false
     private(set) var profileRevision = 0
 
     private var saved: SavedConnection?
     private var client: DelugeClient?
     private var needsKeychainRead = true
+    private var pendingConfirmation: (confirmation: Confirmation, draft: ServerDraft)?
+    private let profileStorage: ProfileStorage
 
     let friendlyTitles: TorrentTitleStore
 
     var savedEndpoint: DelugeEndpoint? { saved?.endpoint }
+    var savedServerName: String? { saved?.name ?? savedEndpoint?.host }
+    var confirmation: Confirmation? { pendingConfirmation?.confirmation }
 
-    init(friendlyTitles: TorrentTitleStore = TorrentTitleStore()) {
+    var canReuseSavedPassword: Bool {
+        guard let savedEndpoint else { return false }
+        return (try? serverDraft().endpoint) == savedEndpoint
+    }
+
+    var canSaveNameOnly: Bool {
+        canReuseSavedPassword && draftPassword.isEmpty
+            && SavedConnection.normalizedName(draftName) != saved?.name
+    }
+
+    init(
+        friendlyTitles: TorrentTitleStore = TorrentTitleStore(),
+        profileStorage: ProfileStorage = .keychain
+    ) {
         self.friendlyTitles = friendlyTitles
+        self.profileStorage = profileStorage
+        retrySavedConnection()
+    }
+
+    func prepareServerDraft() {
+        guard !isWorking else { return }
+        resetServerDraft()
+    }
+
+    private func resetServerDraft() {
+        draftURL = savedEndpoint?.baseURL.absoluteString ?? ""
+        draftPassword = ""
+        draftName = saved?.name ?? ""
+        serverDraftResult = nil
+        pendingConfirmation = nil
+    }
+
+    func retrySavedConnection() {
+        guard needsKeychainRead, !isWorking, confirmation == nil else { return }
         do {
             try loadSavedConnection()
-            draftURL = saved?.endpoint.baseURL.absoluteString ?? ""
+            prepareServerDraft()
         } catch {
             status = .storageUnavailable
             result = "Floodlight could not read the saved connection from the Keychain."
         }
     }
 
-    func saveAndTest() async {
-        guard !isWorking, confirmation == nil else { return }
+    @discardableResult
+    func saveName() -> Bool {
+        guard !isWorking, confirmation == nil, let saved, canSaveNameOnly else { return false }
+        let profile = SavedConnection(
+            endpoint: saved.endpoint, fingerprint: saved.fingerprint,
+            password: saved.password, name: draftName
+        )
+        do {
+            try profileStorage.write(profile)
+        } catch {
+            serverDraftResult = "Floodlight could not save the connection in the Keychain."
+            return false
+        }
+        self.saved = profile
+        resetServerDraft()
+        return true
+    }
+
+    @discardableResult
+    func saveAndTest() async -> Bool {
+        guard !needsKeychainRead, !isWorking, confirmation == nil else { return false }
 
         do {
-            if needsKeychainRead {
-                try loadSavedConnection()
-            }
-            let address = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            let endpoint = try DelugeEndpoint(address.contains("://") ? address : "https://" + address)
-            if !endpoint.isHTTPS, endpoint != savedEndpoint {
-                confirmation = .unencrypted(endpoint)
-                result = nil
-                return
+            let draft = try serverDraft()
+            if !draft.endpoint.isHTTPS, draft.endpoint != savedEndpoint {
+                pendingConfirmation = (.unencrypted(draft.endpoint), draft)
+                serverDraftResult = nil
+                return false
             }
 
-            let fingerprint = endpoint == savedEndpoint ? saved?.fingerprint : nil
-            await test(endpoint, fingerprint: fingerprint)
+            let fingerprint = draft.endpoint == savedEndpoint ? saved?.fingerprint : nil
+            return await test(draft, fingerprint: fingerprint)
         } catch {
-            result = Self.message(for: error)
+            serverDraftResult = Self.message(for: error)
+            return false
         }
     }
 
-    func acceptConfirmation() async {
-        guard !isWorking, let confirmation else { return }
-        self.confirmation = nil
+    @discardableResult
+    func acceptConfirmation() async -> Bool {
+        guard !isWorking, let pendingConfirmation else { return false }
+        self.pendingConfirmation = nil
+        guard (try? serverDraft()) == pendingConfirmation.draft else {
+            serverDraftResult = "The server settings changed. Review them and try again."
+            return false
+        }
 
-        switch confirmation {
-        case .unencrypted(let endpoint):
-            await test(endpoint, fingerprint: nil)
-        case .certificate(let endpoint, let fingerprint):
-            await test(endpoint, fingerprint: fingerprint)
+        switch pendingConfirmation.confirmation {
+        case .unencrypted:
+            return await test(pendingConfirmation.draft, fingerprint: nil)
+        case .certificate(_, let fingerprint):
+            return await test(pendingConfirmation.draft, fingerprint: fingerprint)
         }
     }
 
     func declineConfirmation() {
         guard let confirmation else { return }
-        self.confirmation = nil
+        pendingConfirmation = nil
 
         switch confirmation {
         case .unencrypted:
-            result = "Unencrypted connection canceled."
+            serverDraftResult = "Unencrypted connection canceled."
         case .certificate:
-            result = "Certificate approval declined."
+            serverDraftResult = "Certificate approval declined."
         }
     }
 
-    func forget() async {
-        guard !isWorking, confirmation == nil else { return }
+    @discardableResult
+    func forget() async -> Bool {
+        guard !isWorking, confirmation == nil, let endpoint = savedEndpoint else { return false }
         isWorking = true
         defer { isWorking = false }
 
         do {
-            if needsKeychainRead {
-                try loadSavedConnection(publishStatus: false)
-            }
+            try friendlyTitles.removeAll(for: endpoint.baseURL)
         } catch {
-            result = "Floodlight could not read the saved connection from the Keychain."
-            return
-        }
-
-        if let endpoint = savedEndpoint {
-            do {
-                try friendlyTitles.removeAll(for: endpoint.baseURL)
-            } catch {
-                result = "Floodlight could not clear the saved titles for this server."
-                return
-            }
+            serverDraftResult = "Floodlight could not clear the saved titles for this server."
+            return false
         }
 
         do {
-            try SavedConnection.delete()
+            try profileStorage.delete()
         } catch {
-            result = "Floodlight could not remove the connection from the Keychain."
-            return
+            serverDraftResult = "Floodlight could not remove the connection from the Keychain."
+            return false
         }
 
-        let previous = client
-        needsKeychainRead = false
-        if saved != nil { profileRevision += 1 }
+        profileRevision += 1
         saved = nil
-        client = nil
-        draftURL = ""
-        draftPassword = ""
         result = nil
         status = .unconfigured
-        await previous?.close()
+        resetServerDraft()
+        await discardClient()
+        return true
     }
 
     func snapshot() async throws -> TorrentSnapshot {
@@ -384,46 +447,76 @@ final class ConnectionStore {
         }
     }
 
-    private func test(_ endpoint: DelugeEndpoint, fingerprint: String?) async {
+    private func serverDraft() throws -> ServerDraft {
+        let address = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = try DelugeEndpoint(address.contains("://") ? address : "https://" + address)
+        return ServerDraft(endpoint: endpoint, password: draftPassword, name: SavedConnection.normalizedName(draftName))
+    }
+
+    private func test(_ draft: ServerDraft, fingerprint: String?) async -> Bool {
         isWorking = true
-        result = nil
+        serverDraftResult = nil
         defer { isWorking = false }
 
-        let password = draftPassword.isEmpty && endpoint == savedEndpoint
-            ? saved?.password ?? "" : draftPassword
+        let endpoint = draft.endpoint
+        let password = draft.password.isEmpty && endpoint == savedEndpoint
+            ? saved?.password ?? "" : draft.password
         let candidate = DelugeClient(endpoint: endpoint, approvedFingerprint: fingerprint)
-        let profile = SavedConnection(endpoint: endpoint, fingerprint: fingerprint, password: password)
+        let profile = SavedConnection(
+            endpoint: endpoint, fingerprint: fingerprint, password: password, name: draft.name
+        )
 
         do {
             _ = try await candidate.connect(password: password)
             try Task.checkCancellation()
-            try profile.write()
         } catch {
             await candidate.close()
-            if case DelugeError.certificateApproval(let fingerprint) = error {
-                confirmation = .certificate(endpoint, fingerprint: fingerprint)
+            if case DelugeError.certificateApproval(let fingerprint) = error,
+               (try? serverDraft()) == draft, !Task.isCancelled {
+                pendingConfirmation = (.certificate(endpoint, fingerprint: fingerprint), draft)
             } else {
-                result = Self.message(for: error, pinned: fingerprint != nil)
+                serverDraftResult = Self.message(for: error, pinned: fingerprint != nil)
             }
-            return
+            return false
+        }
+
+        guard (try? serverDraft()) == draft else {
+            await candidate.close()
+            serverDraftResult = "The server settings changed. Review them and try again."
+            return false
+        }
+
+        do {
+            try profileStorage.write(profile)
+        } catch {
+            await candidate.close()
+            serverDraftResult = "Floodlight could not save the connection in the Keychain."
+            return false
         }
 
         let previous = client
-        if saved != profile { profileRevision += 1 }
-        saved = profile
+        updateSavedProfile(profile)
         client = candidate
-        draftURL = endpoint.baseURL.absoluteString
-        draftPassword = ""
+        resetServerDraft()
         status = .connected
+        result = nil
         await previous?.close()
+        return true
+    }
+
+    private func updateSavedProfile(_ profile: SavedConnection?) {
+        if saved?.endpoint != profile?.endpoint
+            || saved?.password != profile?.password
+            || saved?.fingerprint != profile?.fingerprint {
+            profileRevision += 1
+        }
+        saved = profile
     }
 
     private func loadSavedConnection(publishStatus: Bool = true) throws {
-        let profile = try SavedConnection.read()
-        if saved != profile { profileRevision += 1 }
-        saved = profile
+        updateSavedProfile(try profileStorage.read())
         needsKeychainRead = false
-        if publishStatus || saved == nil {
+        if publishStatus || saved == nil || status == .storageUnavailable {
             status = saved == nil ? .unconfigured : .saved
             result = nil
         }
@@ -467,10 +560,24 @@ final class ConnectionStore {
     }
 }
 
-private struct SavedConnection: Codable, Equatable {
+struct SavedConnection: Codable {
     let endpoint: DelugeEndpoint
     let fingerprint: String?
     let password: String
+
+    let name: String?
+
+    init(endpoint: DelugeEndpoint, fingerprint: String?, password: String, name: String? = nil) {
+        self.endpoint = endpoint
+        self.fingerprint = fingerprint
+        self.password = password
+        self.name = Self.normalizedName(name)
+    }
+
+    static func normalizedName(_ name: String?) -> String? {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return name
+    }
 
     private static var query: [String: Any] {
         [
