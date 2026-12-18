@@ -473,9 +473,9 @@ private struct InspectorActionPair: Layout {
         -> (width: CGFloat, itemWidth: CGFloat, stacked: Bool) {
         let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
         let rowWidth = ideal * 2 + spacing
-        let width = width ?? (stack ? ideal : rowWidth)
-        let stacked = stack || width < rowWidth
-        return (width, stacked ? width : (width - spacing) / 2, stacked)
+        let availableWidth = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? (stack ? ideal : rowWidth)
+        let stacked = stack || availableWidth < rowWidth
+        return (availableWidth, stacked ? availableWidth : (availableWidth - spacing) / 2, stacked)
     }
 
     private func height(of subviews: Subviews, width: CGFloat, stacked: Bool) -> CGFloat {
