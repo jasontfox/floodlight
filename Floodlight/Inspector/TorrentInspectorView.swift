@@ -9,8 +9,6 @@ struct TorrentInspectorView: View {
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
-    @State private var cappedTitleHeight: CGFloat = 0
-    @State private var fullTitleHeight: CGFloat = 0
     @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
@@ -107,11 +105,6 @@ struct TorrentInspectorView: View {
                             }
                         } else {
                             continuous
-                        }
-                    }
-                    .overlay(alignment: .top) {
-                        if contentWidth > 0 {
-                            titleMeasurements(width: contentWidth)
                         }
                     }
                 }
@@ -231,54 +224,34 @@ struct TorrentInspectorView: View {
     }
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            title(lineLimit: 2)
+        let title = model.friendlyTitle ?? model.name
+
+        return HStack(alignment: .top, spacing: 8) {
+            Text(verbatim: title)
+                .font(.title.bold())
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(Text(verbatim: title))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("inspector-title")
 
-            if model.isRemoved || model.friendlyTitle != nil ||
-                (cappedTitleHeight > 0 && fullTitleHeight > cappedTitleHeight + 0.5) {
-                Button {
-                    showsOriginalName = true
-                } label: {
-                    Text("Full name")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.accent)
-                .accessibilityIdentifier("inspector-full-name")
+            Button {
+                showsOriginalName = true
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                    .background(palette.selectedControl, in: .circle)
+                    .frame(width: 44, height: 44, alignment: .top)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Full Name")
+            .accessibilityIdentifier("inspector-full-name")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func title(lineLimit: Int?) -> some View {
-        Text(verbatim: model.friendlyTitle ?? model.name)
-            .font(.title.bold())
-            .lineLimit(lineLimit)
-            .truncationMode(.tail)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func titleMeasurements(width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
-            title(lineLimit: 2)
-                .frame(width: width, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
-                    cappedTitleHeight = $0
-                }
-
-            title(lineLimit: nil)
-                .frame(width: width, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
-                    fullTitleHeight = $0
-                }
-        }
-        .hidden()
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
     }
 
     private var header: some View {
@@ -294,29 +267,23 @@ struct TorrentInspectorView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             heading
-            TorrentInspectorSummary(model: model, palette: palette)
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    controls
-                    removal
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        controls
-                        removal
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+            TorrentInspectorSummary(model: model, palette: palette) {
+                VStack(spacing: 8) {
+                    Divider().overlay(palette.summaryLabel.opacity(0.26))
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        controls
+                    if controls.isPresented {
+                        InspectorActionPair(stack: typeSize.isAccessibilitySize) {
+                            controls
+                            removal
+                        }
+                    } else {
                         removal
                     }
                 }
             }
             controls.feedback
             removal.feedback
-            if selectedCategory != .overview, case .failed = model.loadState(.overview) {
+            if case .failed = model.loadState(.overview) {
                 Text(model.hasLoaded(.overview) ? "Transfer summary is out of date" : "Could not load transfer summary")
                     .font(.subheadline)
                     .foregroundStyle(palette.secondaryText)
@@ -472,5 +439,51 @@ struct TorrentInspectorView: View {
                 showOriginalName: { showsOriginalName = true }
             )
         }
+    }
+}
+
+private struct InspectorActionPair: Layout {
+    let stack: Bool
+    private let spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let layout = arrangement(for: proposal.width, subviews: subviews)
+        return CGSize(
+            width: layout.width,
+            height: height(of: subviews, width: layout.itemWidth, stacked: layout.stacked)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = arrangement(for: bounds.width, subviews: subviews)
+        let itemProposal = ProposedViewSize(width: layout.itemWidth, height: nil)
+        var point = bounds.origin
+
+        for subview in subviews {
+            subview.place(at: point, anchor: .topLeading, proposal: itemProposal)
+            if layout.stacked {
+                point.y += subview.sizeThatFits(itemProposal).height + spacing
+            } else {
+                point.x += layout.itemWidth + spacing
+            }
+        }
+    }
+
+    private func arrangement(for width: CGFloat?, subviews: Subviews)
+        -> (width: CGFloat, itemWidth: CGFloat, stacked: Bool) {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let rowWidth = ideal * 2 + spacing
+        let width = width ?? (stack ? ideal : rowWidth)
+        let stacked = stack || width < rowWidth
+        return (width, stacked ? width : (width - spacing) / 2, stacked)
+    }
+
+    private func height(of subviews: Subviews, width: CGFloat, stacked: Bool) -> CGFloat {
+        let proposal = ProposedViewSize(width: width, height: nil)
+        let heights = subviews.map { $0.sizeThatFits(proposal).height }
+        if stacked {
+            return heights.reduce(0, +) + spacing
+        }
+        return heights.max() ?? 0
     }
 }
