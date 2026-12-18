@@ -63,6 +63,7 @@ struct ServerView: View {
 
     private func profileCard(_ endpoint: DelugeEndpoint) -> some View {
         let connected = connection.status == .connected
+        let failed = connection.status == .failed
 
         return card {
             HStack(alignment: .top, spacing: 12) {
@@ -82,12 +83,12 @@ struct ServerView: View {
                         Text(connection.status.title)
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {
-                        Image(systemName: connected ? "checkmark" : "circle.fill")
-                            .imageScale(connected ? .medium : .small)
+                        Image(systemName: connected ? "checkmark" : failed ? "exclamationmark.triangle" : "circle.fill")
+                            .imageScale(connected || failed ? .medium : .small)
                             .accessibilityHidden(true)
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(connected ? palette.connected : palette.secondaryText)
+                    .foregroundStyle(connected ? palette.connected : failed ? palette.paused : palette.secondaryText)
                     .accessibilityIdentifier("server-profile-status")
                 }
             }
@@ -323,8 +324,11 @@ struct ServerView: View {
                     .font(.footnote.monospaced())
                     .textSelection(.enabled)
                     .accessibilityIdentifier("server-certificate-fingerprint")
-                Button("Copy fingerprint", systemImage: "document.on.document") {
+                Button {
                     UIPasteboard.general.string = fingerprint
+                } label: {
+                    Label("Copy fingerprint", systemImage: "document.on.document")
+                        .frame(minHeight: 44)
                 }
                 .accessibilityIdentifier("server-certificate-copy")
                 confirmationButtons(
