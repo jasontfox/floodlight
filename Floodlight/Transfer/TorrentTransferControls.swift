@@ -11,13 +11,27 @@ struct TorrentTransferControls: View {
 
     private var identifier: String { isQueue ? "queue-transfer" : "inspector-transfer" }
 
+    private var isSuppressed: Bool {
+        actions.isUpdatingStorage(id: id) || (actions.isRemoving(id: id) && !isQueue)
+    }
+
+    var isPresented: Bool {
+        !isSuppressed && (actions.pendingID == id || actions.feedback(for: id) != nil
+            || TorrentTransferCommand.available(for: state) != nil)
+    }
+
     var body: some View {
-        if actions.isUpdatingStorage(id: id) || (actions.isRemoving(id: id) && !isQueue) {
-            EmptyView()
-        } else if actions.pendingID == id {
+        if isPresented {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if actions.pendingID == id {
             ProgressView()
                 .tint(palette.accent)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, maxWidth: isQueue ? nil : .infinity, minHeight: 44)
                 .padding(.trailing, isQueue ? 12 : 0)
                 .accessibilityLabel(actions.isRemoving(id: id)
                     ? Text("Checking removal for \(name)") : Text("Updating transfer for \(name)"))
@@ -72,19 +86,18 @@ struct TorrentTransferControls: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Group {
-                if isQueue {
-                    Image(systemName: icon)
-                } else {
-                    Label(title, systemImage: icon)
-                }
+            if isQueue {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(palette.selectedControl, in: .rect(cornerRadius: 10))
+                    .contentShape(.rect(cornerRadius: 10))
+            } else {
+                TorrentInspectorActionLabel(
+                    title: title, icon: icon, foreground: palette.actionText, fill: palette.action
+                )
             }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.accent)
-                .padding(.horizontal, isQueue ? 0 : 12)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(palette.selectedControl, in: .rect(cornerRadius: 10))
-                .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .padding(.trailing, isQueue ? 12 : 0)
@@ -92,5 +105,24 @@ struct TorrentTransferControls: View {
             || (actions.feedback(for: self.id) == nil && actions.requiresStorageRefresh(for: self.id)))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
+    }
+}
+
+struct TorrentInspectorActionLabel: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let foreground: Color
+    let fill: Color
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(foreground)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+            .background(fill, in: .rect(cornerRadius: 10))
+            .contentShape(Rectangle())
     }
 }

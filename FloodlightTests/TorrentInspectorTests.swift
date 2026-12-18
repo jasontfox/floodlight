@@ -3,6 +3,51 @@ import XCTest
 @testable import Floodlight
 
 final class TorrentInspectorTests: XCTestCase {
+    func testSummaryCombinesDownloadedAmountAndLocalizedPercentage() throws {
+        let amount = InspectorFormat.bytes(6_871_947_674)
+        let progress = 65.3
+        let completion = InspectorCompletion(amount: amount, progress: progress)
+
+        XCTAssertEqual(completion.text, "\(amount) (\(InspectorFormat.percent(progress)))")
+        XCTAssertEqual(try XCTUnwrap(completion.fraction), 0.653, accuracy: 0.000_001)
+        XCTAssertTrue(completion.accessibilityValue.contains("gibibytes"))
+    }
+
+    func testSummaryDistinguishesMissingValuesAndZero() {
+        let zero = InspectorFormat.bytes(0)
+        let zeroPercent = InspectorFormat.percent(0)
+        XCTAssertEqual(InspectorCompletion(amount: zero, progress: 0).text, "\(zero) (\(zeroPercent))")
+        XCTAssertEqual(InspectorCompletion(amount: nil, progress: 0).text, "— (\(zeroPercent))")
+        XCTAssertEqual(InspectorCompletion(amount: zero, progress: nil).text, "\(zero) (—)")
+        XCTAssertEqual(InspectorCompletion(amount: nil, progress: nil).text, "— (—)")
+        XCTAssertEqual(InspectorCompletion(amount: nil, progress: nil).accessibilityValue, "Unavailable, Unavailable")
+        XCTAssertEqual(InspectorFormat.progressFraction(0), 0)
+        XCTAssertEqual(InspectorFormat.progressFraction(100), 1)
+
+        for value in [-1.0, 101, .infinity, -.infinity, .nan] {
+            let completion = InspectorCompletion(amount: zero, progress: value)
+            XCTAssertNil(completion.fraction)
+            XCTAssertEqual(completion.text, "\(zero) (—)")
+        }
+    }
+
+    func testSummarySuppressesOnlyBenignOrEmptyMessages() {
+        XCTAssertNil(InspectorFormat.summaryMessage(nil))
+        XCTAssertNil(InspectorFormat.summaryMessage(" \n "))
+        XCTAssertNil(InspectorFormat.summaryMessage(" \tOk\n"))
+        XCTAssertEqual(InspectorFormat.summaryMessage(" OK to retry "), " OK to retry ")
+        XCTAssertEqual(InspectorFormat.summaryMessage("Unavailable"), "Unavailable")
+    }
+
+    func testSummaryReadingsKeepZeroRatesAndSpeakTheirUnits() throws {
+        let scalar = try XCTUnwrap(TorrentInspectorContent.summary.first { $0.key == "download_payload_rate" })
+        let rate = scalar.row(in: [scalar.key: .integer(0)], metadata: .unknown)
+        XCTAssertEqual(rate.value, "\(InspectorFormat.bytes(0))/s")
+        XCTAssertEqual(rate.spokenValue, "\(InspectorFormat.decimal(0)) bytes per second")
+        let missing = scalar.row(in: [:], metadata: .unknown)
+        XCTAssertEqual(missing.spokenValue, InspectorFormat.unavailable)
+    }
+
     func testPendingMetadataAndAdditionalFieldsPreserveRawValues() {
         let plugin: TorrentJSON = .array([.null, .bool(false), .number(1.25), .object(["note": .string("raw")])])
         var raw = Dictionary(uniqueKeysWithValues: InspectorMetadata.keys.map { ($0, TorrentJSON.integer(0)) })

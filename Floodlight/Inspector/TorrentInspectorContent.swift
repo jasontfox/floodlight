@@ -8,22 +8,45 @@ struct InspectorField: Identifiable, Equatable {
     let id: String
     let label: String
     let value: String
+    let spokenValue: String
+
+    init(id: String, label: String, value: String, spokenValue: String? = nil) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.spokenValue = spokenValue ?? value
+    }
 }
 
 enum InspectorFormat {
     static let unavailable = "Unavailable"
+    static let unavailableReading = "—"
     static let waitingForMetadata = "Waiting for metadata"
+
+    private static let byteUnits = [
+        "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"
+    ]
+    private static let spokenByteUnits = [
+        "bytes", "kibibytes", "mebibytes", "gibibytes", "tebibytes", "pebibytes", "exbibytes"
+    ]
 
     static func bytes(_ value: Int64?) -> String {
         guard let value, value >= 0 else { return unavailable }
-        let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
         var amount = Double(value)
         var unit = 0
-        while amount >= 1024, unit < units.count - 1 {
+        while amount >= 1024, unit < byteUnits.count - 1 {
             amount /= 1024
             unit += 1
         }
-        return "\(decimal(amount)) \(units[unit])"
+        return "\(decimal(amount)) \(byteUnits[unit])"
+    }
+
+    static func spokenBytes(_ reading: String) -> String {
+        guard let separator = reading.lastIndex(of: " "),
+              let unit = byteUnits.firstIndex(of: String(reading[reading.index(after: separator)...])) else {
+            return reading
+        }
+        return "\(reading[..<separator]) \(spokenByteUnits[unit])"
     }
 
     static func rate(_ value: Int64?) -> String {
@@ -32,8 +55,20 @@ enum InspectorFormat {
     }
 
     static func percent(_ value: Double?) -> String {
-        guard let value, (0...100).contains(value) else { return unavailable }
-        return (value / 100).formatted(.percent.precision(.fractionLength(0...1)))
+        guard let fraction = progressFraction(value) else { return unavailable }
+        return fraction.formatted(.percent.precision(.fractionLength(0...1)))
+    }
+
+    static func progressFraction(_ progress: Double?) -> Double? {
+        guard let progress, (0...100).contains(progress) else { return nil }
+        return progress / 100
+    }
+
+    static func summaryMessage(_ message: String?) -> String? {
+        guard let message else { return nil }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.caseInsensitiveCompare("OK") != .orderedSame else { return nil }
+        return message
     }
 
     static func priority(_ value: Int?, isDirectory: Bool = true) -> String {
@@ -52,13 +87,31 @@ enum InspectorFormat {
         value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
-    static func duration(_ seconds: Double) -> String? {
+    static func duration(_ seconds: Double, unitsStyle: DateComponentsFormatter.UnitsStyle = .abbreviated) -> String? {
         guard seconds >= 0, seconds < Double(Int64.max) else { return nil }
         let formatter = DateComponentsFormatter()
         formatter.allowedUnits = [.day, .hour, .minute, .second]
         formatter.maximumUnitCount = 2
-        formatter.unitsStyle = .abbreviated
+        formatter.unitsStyle = unitsStyle
         return formatter.string(from: seconds.rounded(.down))
+    }
+}
+
+struct InspectorCompletion {
+    let amount: String?
+    let progress: Double?
+
+    var fraction: Double? { InspectorFormat.progressFraction(progress) }
+
+    var text: String {
+        let amount = amount ?? InspectorFormat.unavailableReading
+        let percent = fraction == nil ? InspectorFormat.unavailableReading : InspectorFormat.percent(progress)
+        return "\(amount) (\(percent))"
+    }
+
+    var accessibilityValue: String {
+        let amount = amount.map(InspectorFormat.spokenBytes) ?? InspectorFormat.unavailable
+        return "\(amount), \(InspectorFormat.percent(progress))"
     }
 }
 
@@ -207,10 +260,21 @@ struct InspectorScalar {
     }
 
     func row(in raw: [String: TorrentJSON], metadata: InspectorMetadata) -> InspectorField {
+        let value = value(in: raw)
         let display = needsMetadata && metadata == .waiting
             ? InspectorFormat.waitingForMetadata
-            : value(in: raw).flatMap(format.render) ?? InspectorFormat.unavailable
-        return InspectorField(id: key, label: label, value: display)
+            : value.flatMap(format.render) ?? InspectorFormat.unavailable
+        let spokenValue = switch format {
+        case .rate where display.hasSuffix("/s"):
+            InspectorFormat.spokenBytes(String(display.dropLast(2))) + " per second"
+        case .eta:
+            value?.inspectorNumber.flatMap { seconds in
+                seconds > 0 ? InspectorFormat.duration(seconds, unitsStyle: .full) : nil
+            } ?? display
+        default:
+            display
+        }
+        return InspectorField(id: key, label: label, value: display, spokenValue: spokenValue)
     }
 }
 
