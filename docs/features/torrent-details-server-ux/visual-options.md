@@ -1,6 +1,6 @@
 # Torrent Details and Server visual options
 
-Choose one summary treatment, one pencil treatment, and one Server treatment. These options use the current palette, wordmark and typography with synthetic data. The [interactive preview](visual-options.html) switches appearance, width, text size and sample states. **Compose Torrent Details** pairs any summary and pencil so you can review them together with a long title. The browser layouts illustrate the design. SwiftUI line breaks and VoiceOver behavior are post-approval checks. [All options in dark mode with large text](mockups/dark-narrow-accessibility.png) · [Floodlight design reference](../../../DESIGN.md) · [Theme plan](../../themes/ux-improvements.md)
+The revised 1A summary is ready for review. The fixed top-trailing circle pencil and 3A Profile Card are approved. These options use the current palette, wordmark and typography with synthetic data. The [interactive preview](visual-options.html) switches appearance, width, text size and sample states. **Compose Torrent Details** pairs any summary and pencil so you can review them together with a long title. The browser layouts illustrate the design. SwiftUI line breaks and VoiceOver behavior are post-approval checks. [All options in dark mode with large text](mockups/dark-narrow-accessibility.png) · [Floodlight design reference](../../../DESIGN.md) · [Theme plan](../../themes/ux-improvements.md)
 
 ## 1. Torrent Details summary and actions
 
@@ -8,7 +8,7 @@ Choose one summary treatment, one pencil treatment, and one Server treatment. Th
 
 | Option | Treatment | Tradeoff |
 | --- | --- | --- |
-| **1A Compact footer** | Size and the three right-aligned icon metrics share a row. The Pause or Resume button and a separate Remove action sit below. | The metrics move together to a right-aligned row below size when the row is too narrow. |
+| **1A Compact footer** | The downloaded amount and percentage share a single line. Three icon metrics align together on the right. Pause or Resume and Remove are matching stacked full-width buttons. | At larger text sizes or narrow widths, the metrics move below the amount as a single row. The buttons add height. |
 | **1B Vertical figures** | A three-row metric group stays to the right of size. Pause or Resume gets a full-width button with Remove below it. | Clear reading order and easier wrapping in a taller island. |
 | **1C Actions near the state** | Put Pause or Resume and Remove directly under the state, with size and the right-aligned figures below the progress bar. | Brings actions higher and separates the progress bar from its percentage. |
 
@@ -26,9 +26,11 @@ In each option, arrow-down, arrow-up, and clock symbols take the place of visibl
 
 All three offer the pencil for short, long, and friendly titles and open the existing **Full Name** sheet. Keep the original name selectable and the local title workflow available under its existing eligibility rules. Keep **More → Metadata → Original name** as a second entry. Reserve a 44 × 44 pt target plus its gap before measuring the two-line title and apply a tail ellipsis at that width. At 390 pt and 320 pt, a full-width 8 pt gap leaves at most 306 pt and 236 pt per title line after 16 pt side insets. Preserve a descriptive VoiceOver label and expose the full title to VoiceOver.
 
-### Combined header at larger text
+### Revised 1A · Transfer summary
 
-![Compact footer and top-edge pencil paired at narrow width in dark appearance with accessibility text.](mockups/combined-dark-large.png)
+![Revised 1A and the approved circle pencil, shown at standard text and at 320 pt with accessibility text in light and dark appearances.](mockups/revised-1a.png)
+
+The downloaded amount and completion percentage appear once as `6.40 GiB (65.3%)`. At accessibility text sizes, the amount stays on one line, with download, upload, and ETA in three right-aligned cells on the next row. A reading can wrap within its cell when space is tight. Pause or Resume and Remove share the same width, shape, filled style, and minimum 44 × 44 pt target. Remove uses the destructive red palette. [Open the revised 1A preview](visual-options.html#review-1a)
 
 ## 3. Server pane and header
 
@@ -48,4 +50,6 @@ The proposed name-only edit saves locally, even offline, while retaining the sav
 
 ## Approval
 
-**Suggested pairing** · **1A + 2A + 3A**. It uses a compact summary with a clear separation between actions, a consistent pencil location, and a read-only card that gives the endpoint a full-width row. Jason can choose another combination or request changes. If a combination materially changes the layout, show the revised mockup and obtain approval for that version. Record the final selections and finish the design review before preparing the corresponding build plans.
+**Pending** · Revised 1A Compact footer. Review it in the combined header before starting Torrent Details implementation.
+
+**Approved** · Fixed top-trailing pencil using 2A’s position and 2B’s cool filled circle. 3A Profile Card as shown.

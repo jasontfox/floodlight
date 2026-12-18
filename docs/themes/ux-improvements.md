@@ -4,7 +4,10 @@ Make Torrent Details easier to scan and act on, and make the Server pane useful 
 
 ## Design and approval
 
-The [visual options](../features/torrent-details-server-ux/visual-options.md) cover all three tracks. Design selection is pending.
+The [visual options](../features/torrent-details-server-ux/visual-options.md) cover all three tracks. The revised 1A summary is [ready for visual approval](../features/torrent-details-server-ux/visual-options.md#revised-1a--transfer-summary). The Torrent Details build depends on that approval.
+
+- **Track 2 approved**. Use 2A’s fixed top-trailing position with 2B’s cool filled circle pencil.
+- **Track 3 approved**. Use 3A Profile Card as shown.
 
 Run tracks 1–3 in parallel. Each track produces **at least three distinct visual options** using the same sample data and screen widths so Jason can compare them. Show each option in light and dark mode and show its layout at a narrow width and an accessibility Dynamic Type size. Call out the tradeoff in each option. Use synthetic torrent and server data.
 
@@ -12,7 +15,7 @@ Review tracks 1 and 2 together in the full Torrent Details header before asking 
 
 ## 1. Torrent Details summary and actions
 
-- Place download speed, upload speed, and ETA beside the downloaded-of-total size, right-aligned as a group. Replace the visible Download, Upload, and ETA labels with icons. Keep the values, units, and VoiceOver labels. Explore different arrangements within the same hierarchy and show how the group reflows when width is limited. Use tabular figures and distinguish zero speed from an unavailable rate or ETA.
+- Place download speed, upload speed, and ETA beside the downloaded amount and percentage, right-aligned as a group. Replace the visible Download, Upload, and ETA labels with icons. Keep the values, units, and VoiceOver labels. Explore different arrangements within the same hierarchy and show how the group reflows when width is limited. Use tabular figures and distinguish zero speed from an unavailable rate or ETA.
 - Move the contextual **Pause** or **Resume** action and **Remove** into the navy summary island. Compare placements and visual emphasis, including how the destructive action is distinguished from transfer controls. Show downloading and paused states and how the controls look while a command is pending.
 - Remove the routine **OK** line from the island. Specify where actionable failures and unconfirmed command outcomes stay visible. Keep the existing removal confirmation choices and the existing availability and pending rules.
 

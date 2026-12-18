@@ -9,16 +9,18 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-synthesis: none;
+  --device-width:390px;
+  color-scheme: light;
+  color:var(--ink); background:#edf1f5;
+}
+:root, .review-example[data-look="light"] {
   --bg:#F7F8FA; --surface:#fff; --ink:#152333; --muted:#576779; --line:#DDE4EC;
   --control:#E9EFF5; --accent:#235677; --connected:#257054; --paused:#85580E;
   --summary:#162940; --summary-ink:#fff; --summary-muted:#BACAE0; --badge:#162940;
   --action:#DCEA9B; --action-ink:#21190E; --danger:#A42639; --danger-bg:#F9E7EA;
   --danger-on-summary:#FFAFB3;
-  --device-width:390px;
-  color-scheme: light;
-  color:var(--ink); background:#edf1f5;
 }
-:root[data-look="dark"] {
+:root[data-look="dark"], .review-example[data-look="dark"] {
   --bg:#141921; --surface:#1C232E; --ink:#EEF3FA; --muted:#AEBACD; --line:#323D4D;
   --control:#2A3646; --accent:#9AD2F0; --connected:#89D8AD; --paused:#FFCF8C;
   --summary:#222F43; --summary-ink:#F6F8FC; --summary-muted:#BDCCE0; --badge:#314860;
@@ -26,6 +28,9 @@
   color-scheme: dark; background:#11151c;
 }
 :root[data-width="narrow"] { --device-width:320px; }
+.review-example { --device-width:390px; }
+.review-example[data-look="light"] { color-scheme: light; }
+.review-example.narrow { --device-width:320px; }
 *, *::before, *::after { box-sizing:border-box; }
 body { margin:0; }
 main { max-width:1350px; margin:auto; padding:40px 28px 68px; }
@@ -91,6 +96,26 @@ select { color:var(--ink); background:var(--surface); border:1px solid var(--lin
 .icon-refresh::after { content:''; position:absolute; border-left:.28em solid; border-block:.18em solid transparent; right:.05em; top:.05em; transform:rotate(45deg); }
 .composition-preview { display:flex; align-items:start; gap:22px; flex-wrap:wrap; }
 .composition-preview .device { flex:0 1 var(--device-width); }
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.review-example {
+  margin: 0;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+}
+.review-example figcaption {
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.review-example .device { margin-inline: auto; }
 .composition-preview p { margin:.6em 0; line-height:1.45; max-width:39ch; color:var(--muted); }
 dialog { background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:18px; padding:22px; width:min(92vw,420px); }
 dialog::backdrop { background:#040b1890; }
@@ -277,9 +302,40 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
   margin-top: 8px;
   color: var(--muted);
 }
+.summary-a .summary-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+.summary-a .summary-size {
+  display: block;
+}
+.summary-a .summary-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  width: max-content;
+  max-width: 100%;
+}
+.summary-a .summary-figure {
+  justify-content: end;
+  min-width: 0;
+  white-space: normal;
+  text-align: end;
+}
+.summary-a .summary-reading {
+  min-width: 0;
+}
 .summary-a .summary-actions {
+  display: grid;
+  gap: 8px;
   border-top: 1px solid color-mix(in srgb, var(--summary-muted) 27%, transparent);
   padding-top: 8px;
+}
+.summary-a .summary-remove {
+  justify-self: stretch;
+  margin-inline-start: 0;
+}
+.summary-a .summary-remove:not(:disabled) {
+  background: var(--danger-on-summary);
+  color: #431820;
 }
 .summary-b .summary-telemetry {
   align-items: center;
@@ -329,7 +385,9 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
   justify-self: end;
 }
 @container summary-preview (max-width: 310px) {
-  .summary-a .summary-figures,
+  .summary-a .summary-size {
+    flex-basis: 100%;
+  }
   .summary-c .summary-figures {
     flex-basis: 100%;
   }
@@ -361,8 +419,19 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
   font-size: 20px;
 }
 .summary-large.summary-a .summary-figures,
+.device.large .summary-a .summary-figures {
+  font-size: 14px;
+  column-gap: 7px;
+}
+.summary-large.summary-a .summary-unit,
+.device.large .summary-a .summary-unit {
+  font-size: 13px;
+}
+.summary-large.summary-a .summary-size,
+.device.large .summary-a .summary-size {
+  flex-basis: 100%;
+}
 .summary-large.summary-c .summary-figures,
-.device.large .summary-a .summary-figures,
 .device.large .summary-c .summary-figures {
   flex-basis: 100%;
 }
@@ -378,6 +447,10 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
 .summary-large .summary-remove,
 .device.large .summary-remove {
   justify-self: end;
+}
+.summary-large.summary-a .summary-remove,
+.device.large .summary-a .summary-remove {
+  justify-self: stretch;
 }
 .summary-large.summary-b .summary-remove,
 .device.large .summary-b .summary-remove {
@@ -443,16 +516,19 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
   block-size: 16px;
 }
 
-.title-top .title-action {
+.title-top .title-action,
+.title-top-circle .title-action {
   align-self: start;
 }
 
-.title-top .title-heading {
+.title-top .title-heading,
+.title-top-circle .title-heading {
   align-self: start;
   margin-block-start: 6px;
 }
 
-.device.large .title-top .title-heading {
+.device.large .title-top .title-heading,
+.device.large .title-top-circle .title-heading {
   margin-block-start: 0;
 }
 
@@ -460,7 +536,8 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
   grid-template-columns: minmax(0, max-content) 44px;
 }
 
-.title-adjacent .title-glyph {
+.title-adjacent .title-glyph,
+.title-top-circle .title-glyph {
   background: var(--control);
   border-radius: 50%;
 }
@@ -830,8 +907,12 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
     <p>Compare three treatments in each track. Use the shared preview controls to check how each design adapts.</p></div>
   </header>
   <nav class="gallery-nav" aria-label="Design tracks">
-    <a href="#summary">Summary and actions</a><a href="#name">Title and pencil</a><a href="#server">Server pane</a><a href="#compose">Compose Torrent Details</a>
+    <a href="#review-1a">Revised 1A</a><a href="#summary">Summary and actions</a><a href="#name">Title and pencil</a><a href="#server">Server pane</a><a href="#compose">Compose Torrent Details</a>
   </nav>
+  <section class="gallery-section" id="review-1a" aria-labelledby="review-1a-heading">
+    <div class="section-title"><div><h2 id="review-1a-heading">Revised 1A · Transfer summary</h2><p class="section-intro">The downloaded amount and percentage share one line. Pause or Resume and Remove are full-width buttons. The approved top-trailing circle pencil is shown in context.</p></div></div>
+    <div class="review-grid" id="review-1a-examples"></div>
+  </section>
   <div class="settings" aria-label="Shared preview controls">
     <label>Appearance<select id="look"><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <label>Screen width<select id="width"><option value="normal">390 pt</option><option value="narrow">320 pt</option></select></label>
@@ -887,14 +968,16 @@ function escapeHTML(value) { return String(value).replace(/[&<>"']/g, char => ({
     const removalError = feedback === 'removal';
     const transferError = feedback === 'transfer';
     const status = paused ? 'Paused' : unavailable ? 'State unavailable' : 'Downloading';
+    const compact = variant === 'a';
+    const percentage = unavailable ? '—' : '65.3%';
     const stateHeader = `<div class="summary-status">
       <span><i aria-hidden="true"></i>${status}</span>
-      <span role="img" aria-label="${unavailable ? 'Progress unavailable' : 'Progress, 65.3 percent'}">${unavailable ? '—' : '65.3%'}</span>
+      ${compact ? '' : `<span role="img" aria-label="${unavailable ? 'Progress unavailable' : 'Progress, 65.3 percent'}">${percentage}</span>`}
     </div>`;
     const progress = unavailable ? '' : '<div class="summary-progress" aria-hidden="true"><span></span></div>';
     const telemetry = `<div class="summary-telemetry">
       <div class="summary-size"${unavailable ? ' role="img" aria-label="Downloaded size unavailable"' : ''}>${unavailable
-        ? '—' : '<span>6.40 GiB</span> <span class="summary-total">of 9.80 GiB</span>'}</div>
+        ? '—' : compact ? `6.40 GiB (${percentage})` : '<span>6.40 GiB</span> <span class="summary-total">of 9.80 GiB</span>'}</div>
       <div class="summary-figures" role="group" aria-label="Transfer figures">
         ${figure('down', 'Download speed', unavailable ? '—' : paused ? '0' : '12.8', unavailable ? '' : 'MiB/s')}
         ${figure('up', 'Upload speed', unavailable ? '—' : paused ? '0' : '640', unavailable ? '' : 'KiB/s')}
@@ -933,7 +1016,7 @@ function escapeHTML(value) { return String(value).replace(/[&<>"']/g, char => ({
     {
       id: '1A',
       name: 'Compact footer',
-      tradeoff: 'The transfer figures read across one strip at standard size. They wrap together below the size when space runs short. Remove sits apart from the primary action.',
+      tradeoff: 'The three readings stay in one right-aligned row and move below the downloaded amount at larger text sizes or narrow widths. Two matching full-width controls add height.',
       notes: `${feedbackNote} ${confirmation}`,
       render: (settings) => render('a', settings)
     },
@@ -993,6 +1076,11 @@ function escapeHTML(value) { return String(value).replace(/[&<>"']/g, char => ({
       render: ({title}) => renderTitle('bottom', title)
     }
   ];
+  globalThis.approvedTitle = {
+    id: '2A + 2B',
+    name: 'Top-edge circle',
+    render: ({title}) => renderTitle('top-circle', title)
+  };
 }
 
 (() => {
@@ -1126,7 +1214,24 @@ function setChoices(select, items) {
   select.innerHTML = items.map(option => `<option value="${option.id}">${option.id} · ${escapeHTML(option.name)}</option>`).join('');
 }
 setChoices(controls['combined-summary'], summaryOptions);
-setChoices(controls['combined-title'], titleOptions);
+const compositionTitles = [approvedTitle, ...titleOptions];
+setChoices(controls['combined-title'], compositionTitles);
+
+function detail(summary, title, name, transfer, showTabs = true) {
+  const sections = transfer.large ? `<div class="detail-accordion">Overview ${icon('chevron')}</div>` : '<div class="detail-tabs"><span class="selected">Overview</span><span>Files</span><span>Trackers</span><span>Peers</span><span>More</span></div>';
+  return `<div class="device-content"><div class="detail-nav"><span class="nav-back">${icon('chevron')} Torrents</span><span class="nav-refresh" role="img" aria-label="Refresh torrent">${icon('refresh')}</span></div>${title.render(name)}${summary.render(transfer)}${showTabs ? sections : ''}</div>`;
+}
+
+const reviewExamples = [
+  {label:'Light · Standard text · 390 pt', look:'light', large:false, state:'downloading'},
+  {label:'Light · Accessibility text · 320 pt', look:'light', large:true, state:'downloading'},
+  {label:'Dark · Accessibility text · 320 pt', look:'dark', large:true, state:'paused'}
+];
+document.getElementById('review-1a-examples').innerHTML = reviewExamples.map(example => {
+  const {label, look, large, state} = example;
+  const markup = detail(summaryOptions[0], approvedTitle, {title:torrentNames.long}, {large, state});
+  return `<figure class="review-example${large ? ' narrow' : ''}" data-look="${look}"><figcaption>${label}</figcaption><div class="device${large ? ' large' : ''}">${markup}</div></figure>`;
+}).join('');
 function render() {
   document.documentElement.dataset.look = controls.look.value;
   document.documentElement.dataset.width = controls.width.value;
@@ -1141,21 +1246,17 @@ function render() {
   const server = { state:confirmation ? 'edit' : serverState, large, confirmation };
   const device = markup => `<div class="device${large ? ' large' : ''}${controls.width.value === 'narrow' ? ' narrow' : ''}">${markup}</div>`;
   const options = (items, display) => items.map(option => `<article class="option"><h3 class="option-head"><span class="option-id">${option.id}</span>${escapeHTML(option.name)}</h3>${device(display(option))}<p class="option-note">${escapeHTML(option.tradeoff)}</p></article>`).join('');
-  function detail(summary, title, showTabs = true) {
-    const sections = large ? `<div class="detail-accordion">Overview ${icon('chevron')}</div>` : '<div class="detail-tabs"><span class="selected">Overview</span><span>Files</span><span>Trackers</span><span>Peers</span><span>More</span></div>';
-    return `<div class="device-content"><div class="detail-nav"><span class="nav-back">${icon('chevron')} Torrents</span><span class="nav-refresh" role="img" aria-label="Refresh torrent">${icon('refresh')}</span></div>${title.render(name)}${summary.render(transfer)}${showTabs ? sections : ''}</div>`;
-  }
-  document.getElementById('summary-options').innerHTML = options(summaryOptions, option => detail(option, titleOptions[0], false));
-  document.getElementById('title-options').innerHTML = options(titleOptions, option => detail(summaryOptions[0], option, false));
+  document.getElementById('summary-options').innerHTML = options(summaryOptions, option => detail(option, titleOptions[0], name, transfer, false));
+  document.getElementById('title-options').innerHTML = options(titleOptions, option => detail(summaryOptions[0], option, name, transfer, false));
   document.getElementById('server-options').innerHTML = options(serverOptions, option => option.render(server));
   const chosenSummary = summaryOptions.find(option => option.id === controls['combined-summary'].value);
-  const chosenTitle = titleOptions.find(option => option.id === controls['combined-title'].value);
-  document.getElementById('composition-preview').innerHTML = `${device(detail(chosenSummary, chosenTitle))}<p>${escapeHTML(chosenSummary.id + ' · ' + chosenSummary.name)}<br>${escapeHTML(chosenTitle.id + ' · ' + chosenTitle.name)}</p>`;
+  const chosenTitle = compositionTitles.find(option => option.id === controls['combined-title'].value);
+  document.getElementById('composition-preview').innerHTML = `${device(detail(chosenSummary, chosenTitle, name, transfer))}<p>${escapeHTML(chosenSummary.id + ' · ' + chosenSummary.name)}<br>${escapeHTML(chosenTitle.id + ' · ' + chosenTitle.name)}</p>`;
 }
 Object.values(controls).forEach(control => control.addEventListener('change', render));
 document.addEventListener('click', event => {
   if (event.target.closest('[data-name-sheet]')) {
-    const kind = controls['torrent-name'].value;
+    const kind = event.target.closest('.review-example') ? 'long' : controls['torrent-name'].value;
     document.getElementById('sheet-original').textContent = torrentNames[kind === 'friendly' ? 'long' : kind];
     document.getElementById('name-sheet').showModal();
   }
