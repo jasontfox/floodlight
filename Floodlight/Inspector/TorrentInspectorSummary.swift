@@ -129,9 +129,3 @@ struct TorrentInspectorSummary<Footer: View>: View {
         .accessibilityValue(field?.spokenValue ?? InspectorFormat.unavailable)
     }
 }
-
-extension TorrentInspectorSummary where Footer == EmptyView {
-    init(model: TorrentInspectorModel, palette: BrandPalette) {
-        self.init(model: model, palette: palette) { EmptyView() }
-    }
-}
