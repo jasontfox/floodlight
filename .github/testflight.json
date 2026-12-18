@@ -1,0 +1,20 @@
+{
+  "repository": "jasontfox/floodlight",
+  "beta_branch": "develop",
+  "environment": "testflight",
+  "container": "Floodlight.xcodeproj",
+  "scheme": "Floodlight",
+  "app_target": "Floodlight",
+  "configuration": "Release",
+  "bundle_id": "io.github.jasontfox.floodlight",
+  "team_id": "VKUX7MVU67",
+  "runner": "xcode-27",
+  "developer_dir": "/Applications/Xcode_27.2.app/Contents/Developer",
+  "xcode_build": "27B52",
+  "ios_sdk": "27.2",
+  "simulator_ios": "27.2",
+  "simulator_name": "iPhone 17e",
+  "simulator_type": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
+  "build_number_offset": 1000,
+  "expected_non_exempt_encryption": null
+}

@@ -1,0 +1,116 @@
+name: Internal TestFlight
+
+on:
+  pull_request:
+    branches: ["develop", "release/**", "main"]
+  push:
+    branches: ["develop"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: "/Applications/Xcode_27.2.app/Contents/Developer"
+  TESTFLIGHT_REPOSITORY: "jasontfox/floodlight"
+  TESTFLIGHT_BRANCH: "develop"
+  TESTFLIGHT_XCODE_FLAG: "-project"
+  TESTFLIGHT_XCODE_CONTAINER: "Floodlight.xcodeproj"
+  TESTFLIGHT_SCHEME: "Floodlight"
+  TESTFLIGHT_TARGET: "Floodlight"
+  TESTFLIGHT_CONFIGURATION: "Release"
+  TESTFLIGHT_BUNDLE_ID: "io.github.jasontfox.floodlight"
+  TESTFLIGHT_TEAM_ID: "VKUX7MVU67"
+  TESTFLIGHT_BUILD_OFFSET: "1000"
+  TESTFLIGHT_ENCRYPTION: "manual"
+  TESTFLIGHT_SIMULATOR_IOS: "27.2"
+  TESTFLIGHT_SIMULATOR_NAME: "iPhone 17e"
+  TESTFLIGHT_SIMULATOR_TYPE: "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"
+
+# Serialize trusted runs before tests so their build numbers follow the delivery queue.
+concurrency:
+  group: >-
+    ${{ github.repository == 'jasontfox/floodlight' &&
+        github.ref == 'refs/heads/develop' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        'testflight-testflight' || format('testflight-test-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  test:
+    name: iOS simulator tests
+    runs-on: "xcode-27"
+    timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Test on iOS simulator
+        env:
+          TESTFLIGHT_XCODE_BUILD: "27B52"
+          TESTFLIGHT_IOS_SDK: "27.2"
+        run: |
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          if [[ -n "$TESTFLIGHT_XCODE_BUILD" ]] && ! grep -Fxq "Build version $TESTFLIGHT_XCODE_BUILD" <<< "$xcode_version"; then
+            echo "Expected Xcode build $TESTFLIGHT_XCODE_BUILD." >&2
+            exit 1
+          fi
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf 'iOS SDK %s\n' "$sdk_version"
+          if [[ -n "$TESTFLIGHT_IOS_SDK" && "$sdk_version" != "$TESTFLIGHT_IOS_SDK" ]]; then
+            echo "Expected iOS SDK $TESTFLIGHT_IOS_SDK." >&2
+            exit 1
+          fi
+          simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          # The simulator app needs a code signature to use Keychain.
+          xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+
+  upload:
+    name: Upload internal TestFlight build
+    needs: test
+    if: >-
+      github.repository == 'jasontfox/floodlight' &&
+      github.ref == 'refs/heads/develop' &&
+      github.ref_protected &&
+      vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: "xcode-27"
+    timeout-minutes: 30
+    environment: "testflight"
+    steps:
+      - name: Check exact deployment ref
+        run: |
+          test "$GITHUB_REPOSITORY" = "$TESTFLIGHT_REPOSITORY"
+          test "$GITHUB_REF" = "refs/heads/$TESTFLIGHT_BRANCH"
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Verify TestFlight rerun eligibility
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/testflight-rerun.py
+      - name: Prepare signing assets
+        env:
+          TESTFLIGHT_CERTIFICATE_BASE64: ${{ secrets.TESTFLIGHT_CERTIFICATE_BASE64 }}
+          TESTFLIGHT_CERTIFICATE_PASSWORD: ${{ secrets.TESTFLIGHT_CERTIFICATE_PASSWORD }}
+          TESTFLIGHT_PROFILE_BASE64: ${{ secrets.TESTFLIGHT_PROFILE_BASE64 }}
+        run: bash .github/scripts/internal-testflight.sh prepare
+      - name: Archive and verify signed package
+        run: bash .github/scripts/internal-testflight.sh archive
+      - name: Upload to App Store Connect
+        env:
+          APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: bash .github/scripts/internal-testflight.sh upload
+      - name: Remove signing and build files
+        if: always()
+        run: bash .github/scripts/internal-testflight.sh cleanup
