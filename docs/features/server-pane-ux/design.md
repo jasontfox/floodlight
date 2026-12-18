@@ -1,5 +1,7 @@
 # Server pane and header
 
+The saved server opens on an editable credential form, and the shared header identifies it by host. Give the existing single saved connection a read-only landing view, a user-chosen display name, and a distinct recovery state when its Keychain record cannot be read. This increment covers setup and editing for that one connection, its local storage, and its presence in the header.
+
 Use the approved **3A Profile Card** and its inline form in the Server tab. Follow the existing Floodlight palette, typography, and spacing. [Approved Server visuals](https://github.com/jasontfox/floodlight/blob/bbe36d45a99feff514c0934995a68d701484dae4/docs/features/torrent-details-server-ux/visual-options.md#3-server-pane-and-header) · [Floodlight design reference](../../../DESIGN.md)
 
 ## Screen states
