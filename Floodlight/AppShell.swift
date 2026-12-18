@@ -99,7 +99,7 @@ struct AppShell: View {
             }
 
             Tab("Server", systemImage: "server.rack", value: .server) {
-                screen("Server", id: "server-title") {
+                frame {
                     ServerView(connection: connection)
                 }
             }
@@ -162,10 +162,8 @@ struct AppShell: View {
     private func frame<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) {
             BrandHeader(
-                serverName: connection.savedEndpoint?.host,
-                status: LocalizedStringKey(connection.savedEndpoint == nil && connection.status == .unconfigured
-                    ? "No server" : connection.status.title),
-                isConnected: connection.status == .connected
+                serverName: connection.savedServerName,
+                status: connection.status
             )
 
             content()

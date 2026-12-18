@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Floodlight · Torrent Details and Server UX</title>
+<style>
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-synthesis: none;
+  --device-width:390px;
+  color-scheme: light;
+  color:var(--ink); background:#edf1f5;
+}
+:root, .review-example[data-look="light"] {
+  --bg:#F7F8FA; --surface:#fff; --ink:#152333; --muted:#576779; --line:#DDE4EC;
+  --control:#E9EFF5; --accent:#235677; --connected:#257054; --paused:#85580E;
+  --summary:#162940; --summary-ink:#fff; --summary-muted:#BACAE0; --badge:#162940;
+  --action:#DCEA9B; --action-ink:#21190E; --danger:#A42639; --danger-bg:#F9E7EA;
+  --danger-on-summary:#FFAFB3;
+}
+:root[data-look="dark"], .review-example[data-look="dark"] {
+  --bg:#141921; --surface:#1C232E; --ink:#EEF3FA; --muted:#AEBACD; --line:#323D4D;
+  --control:#2A3646; --accent:#9AD2F0; --connected:#89D8AD; --paused:#FFCF8C;
+  --summary:#222F43; --summary-ink:#F6F8FC; --summary-muted:#BDCCE0; --badge:#314860;
+  --danger:#FFADB4; --danger-bg:#3D2733; --danger-on-summary:#FFADB4;
+  color-scheme: dark; background:#11151c;
+}
+:root[data-width="narrow"] { --device-width:320px; }
+.review-example { --device-width:390px; }
+.review-example[data-look="light"] { color-scheme: light; }
+.review-example.narrow { --device-width:320px; }
+*, *::before, *::after { box-sizing:border-box; }
+body { margin:0; }
+main { max-width:1350px; margin:auto; padding:40px 28px 68px; }
+button, input, select { font:inherit; }
+a { color:var(--accent); }
+button:focus-visible, a:focus-visible, select:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+.page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; padding-bottom:22px; }
+.page-head h1 { margin:10px 0 8px; font-size:clamp(30px,5vw,46px); letter-spacing:-.04em; line-height:1.11; }
+.page-head p, .section-intro { color:var(--muted); max-width:66ch; margin:0; line-height:1.5; }
+.brand-mark { display:inline-grid; place-items:center; width:24px; height:24px; flex:none; border-radius:7px; background:var(--badge); }
+.brand-mark img { display:block; width:19px; height:19px; }
+.gallery-nav { display:flex; gap:6px 15px; flex-wrap:wrap; padding:14px 0; border-block:1px solid var(--line); margin-bottom:18px; }
+.gallery-nav a { padding:6px 0; font-weight:650; text-underline-offset:3px; }
+.settings, .composition-settings { display:flex; flex-wrap:wrap; align-items:end; gap:12px 18px; margin:12px 0 20px; }
+.settings { margin-bottom:38px; }
+.settings label, .composition-settings label, .scenario label { display:grid; gap:6px; color:var(--muted); font-size:13px; font-weight:650; }
+select { color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:8px 12px; min-height:40px; }
+.section-title { display:flex; align-items:end; flex-wrap:wrap; justify-content:space-between; gap:12px 16px; margin-bottom:15px; }
+.section-title h2 { margin:0 0 5px; font-size:clamp(23px,3vw,31px); letter-spacing:-.024em; }
+.gallery-section { margin:0 0 42px; scroll-margin-top:14px; }
+.options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 340px),1fr)); gap:20px; align-items:start; }
+.option { min-width:0; display:flex; flex-direction:column; align-items:center; gap:11px; }
+.option-head, .option-note { width:min(100%, var(--device-width)); }
+.option-head { color:var(--ink); font-size:17px; margin:0; line-height:1.32; }
+.option-id { display:inline-block; min-width:2.7em; font-variant-numeric:tabular-nums; color:var(--accent); }
+.option-note { color:var(--muted); font-size:13px; margin:0; line-height:1.5; }
+.device { width:min(100%, var(--device-width)); min-width:0; border:1px solid var(--line); background:var(--bg); border-radius:22px; overflow:hidden; box-shadow:0 7px 28px #020c1914; }
+.device.large { font-size:21px; }
+.device-content { padding:0 16px 16px; min-width:0; display:grid; gap:12px; }
+.detail-nav { display:flex; justify-content:space-between; align-items:center; color:var(--accent); font-size:14px; font-weight:650; min-height:44px; }
+.detail-nav .nav-back { display:flex; align-items:center; gap:4px; }
+.detail-nav .nav-back .icon { transform:rotate(180deg); }
+.detail-nav .icon { margin:0 2px; }
+.large .detail-nav { font-size:18px; }
+.detail-nav .nav-refresh { display:grid; place-items:center; width:44px; height:44px; }
+.detail-tabs { display:flex; justify-content:space-between; flex-wrap:wrap; gap:3px; color:var(--muted); font-size:12px; }
+.detail-tabs span { padding:7px 5px; }
+.detail-tabs .selected { background:var(--control); border-radius:8px; color:var(--accent); font-weight:700; }
+.large .detail-tabs { font-size:16px; }
+.detail-accordion { display:flex; align-items:center; justify-content:space-between; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--surface); font-size:16px; font-weight:650; }
+.device .icon { display:inline-block; position:relative; flex:none; width:1em; height:1em; line-height:1; }
+.icon-down::before, .icon-up::before { content:''; width:.12em; height:.67em; position:absolute; left:.44em; top:.09em; background:currentColor; border-radius:.06em; }
+.icon-down::after, .icon-up::after { content:''; width:.48em; height:.48em; position:absolute; left:.26em; bottom:.18em; border-right:.12em solid; border-bottom:.12em solid; transform:rotate(45deg); }
+.icon-up { transform:rotate(180deg); }
+.icon-clock::before { content:''; inset:.09em; position:absolute; border:.105em solid; border-radius:50%; }
+.icon-clock::after { content:''; width:.25em; height:.3em; position:absolute; left:.46em; top:.23em; border-left:.09em solid; border-bottom:.09em solid; }
+.icon-pencil::before { content:''; width:.72em; height:.22em; position:absolute; left:.19em; top:.36em; border-radius:.04em; background:currentColor; transform:rotate(-45deg); }
+.icon-pencil::after { content:''; position:absolute; bottom:.13em; left:.12em; border-top:.19em solid transparent; border-right:.16em solid currentColor; transform:rotate(8deg); }
+.title-glyph .icon-pencil { font-size:17px; }
+.icon-pause::before { content:''; width:.16em; height:.69em; position:absolute; left:.28em; top:.15em; background:currentColor; border-radius:.03em; box-shadow:.28em 0 currentColor; }
+.icon-play::before { content:''; position:absolute; left:.3em; top:.12em; border-block:.38em solid transparent; border-left:.55em solid currentColor; }
+.icon-trash::before { content:''; width:.58em; height:.61em; border:.09em solid currentColor; border-radius:0 0 .12em .12em; position:absolute; left:.21em; bottom:.02em; }
+.icon-trash::after { content:''; width:.78em; height:.14em; background:currentColor; border-radius:.08em; position:absolute; left:.11em; top:.22em; box-shadow:0 -.18em 0 -.035em currentColor; }
+.icon-server::before, .icon-server::after { content:''; width:.83em; height:.34em; position:absolute; left:.085em; top:.09em; border:.11em solid; border-radius:.13em; }
+.icon-server::after { top:.56em; }
+.icon-check::before { content:''; width:.42em; height:.66em; position:absolute; left:.29em; top:.1em; border-right:.12em solid; border-bottom:.12em solid; transform:rotate(45deg); }
+.icon-plus::before, .icon-plus::after { content:''; position:absolute; background:currentColor; border-radius:.06em; left:.13em; top:.44em; width:.74em; height:.12em; }
+.icon-plus::after { transform:rotate(90deg); }
+.icon-warning::before { content:''; position:absolute; inset:.08em; border:.1em solid; border-radius:50%; }
+.icon-warning::after { content:'!'; position:absolute; font-size:.66em; font-weight:800; inset:.26em 0 0; text-align:center; }
+.icon-chevron::before { content:''; position:absolute; width:.45em; height:.45em; top:.28em; left:.17em; border-top:.12em solid; border-right:.12em solid; transform:rotate(45deg); }
+.icon-refresh::before { content:''; position:absolute; inset:.13em; border:.11em solid; border-right-color:transparent; border-radius:50%; }
+.icon-refresh::after { content:''; position:absolute; border-left:.28em solid; border-block:.18em solid transparent; right:.05em; top:.05em; transform:rotate(45deg); }
+.composition-preview { display:flex; align-items:start; gap:22px; flex-wrap:wrap; }
+.composition-preview .device { flex:0 1 var(--device-width); }
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.review-example {
+  margin: 0;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: var(--ink);
+}
+.review-example figcaption {
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.review-example .device { margin-inline: auto; }
+.composition-preview p { margin:.6em 0; line-height:1.45; max-width:39ch; color:var(--muted); }
+dialog { background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:18px; padding:22px; width:min(92vw,420px); }
+dialog::backdrop { background:#040b1890; }
+dialog h2 { margin:0 0 12px; }
+dialog p { overflow-wrap:anywhere; }
+dialog button { padding:9px 14px; background:var(--control); color:var(--ink); border:0; border-radius:9px; }
+@media(max-width:650px) { main { padding:24px 15px 42px; } .options { gap:24px; } .page-head { display:block; } }
+.summary-preview {
+  container: summary-preview / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.summary-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--summary);
+  color: var(--summary-ink);
+}
+.summary-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font-size: 14px;
+  font-weight: 690;
+}
+.summary-status > span:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.summary-status i {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--action);
+}
+.summary-card[data-state="paused"] .summary-status i {
+  background: #ffcf8c;
+}
+.summary-card[data-state="unavailable"] .summary-status i {
+  background: var(--summary-muted);
+}
+.summary-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--summary-muted) 26%, transparent);
+}
+.summary-progress > span {
+  display: block;
+  width: 65.3%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--action);
+}
+.summary-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 6px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.summary-size {
+  display: grid;
+  gap: 1px;
+  font-weight: 660;
+  white-space: nowrap;
+}
+.summary-total,
+.summary-unit {
+  color: var(--summary-muted);
+  font-weight: 500;
+}
+.summary-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: flex-end;
+  gap: 5px 9px;
+  margin-inline-start: auto;
+}
+.summary-figure {
+  display: inline-flex;
+  gap: 3px;
+  align-items: baseline;
+  font-weight: 645;
+  white-space: nowrap;
+}
+.summary-figure .summary-icon {
+  color: var(--summary-muted);
+}
+.summary-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+}
+.summary-icon svg {
+  width: 100%;
+  height: 100%;
+  vertical-align: -.14em;
+}
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.summary-button,
+.summary-pending {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9px;
+  padding: 6px 11px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 680;
+  text-align: center;
+}
+.summary-button {
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.summary-primary {
+  background: var(--action);
+  color: var(--action-ink);
+}
+.summary-remove {
+  margin-inline-start: auto;
+  background: transparent;
+  color: var(--danger-on-summary, #ffb4b3);
+}
+.summary-button:disabled {
+  cursor: default;
+  background: transparent;
+  color: var(--summary-muted);
+  opacity: .65;
+}
+.summary-button:focus-visible {
+  outline: 2px solid var(--summary-ink);
+  outline-offset: 2px;
+}
+.summary-pending {
+  padding-inline-start: 0;
+  color: var(--summary-muted);
+  text-align: start;
+}
+.summary-pending > i {
+  display: inline-block;
+  flex: 0 0 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 2px solid var(--summary-muted);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.summary-alert,
+.summary-feedback {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.summary-alert {
+  color: var(--danger-on-summary, #ffb4b3);
+}
+.summary-feedback {
+  margin-top: 8px;
+  color: var(--muted);
+}
+.summary-a .summary-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+.summary-a .summary-size {
+  display: block;
+}
+.summary-a .summary-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  width: max-content;
+  max-width: 100%;
+}
+.summary-a .summary-figure {
+  justify-content: end;
+  min-width: 0;
+  white-space: normal;
+  text-align: end;
+}
+.summary-a .summary-reading {
+  min-width: 0;
+}
+.summary-a .summary-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  gap: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--summary-muted) 27%, transparent);
+  padding-top: 8px;
+}
+.summary-a .summary-remove {
+  justify-self: stretch;
+  margin-inline-start: 0;
+}
+.summary-a .summary-remove:not(:disabled) {
+  background: var(--danger-on-summary);
+  color: #431820;
+}
+.summary-b .summary-telemetry {
+  align-items: center;
+}
+.summary-b .summary-size {
+  display: grid;
+  gap: 1px;
+  font-size: 17px;
+}
+.summary-b .summary-total {
+  font-size: 12px;
+}
+.summary-b .summary-figures {
+  display: grid;
+  justify-items: end;
+}
+.summary-b .summary-figure {
+  display: grid;
+  grid-template-columns: 1em minmax(6em, auto);
+  gap: 6px;
+  text-align: end;
+}
+.summary-b .summary-actions {
+  display: grid;
+  gap: 2px;
+}
+.summary-b .summary-remove {
+  justify-self: center;
+  margin-inline-start: 0;
+}
+.summary-c .summary-primary,
+.summary-c .summary-pending {
+  flex: 1 1 auto;
+}
+.summary-c .summary-remove {
+  border-color: color-mix(in srgb, var(--danger-on-summary, #ffb4b3) 42%, transparent);
+}
+.summary-c .summary-figures {
+  gap: 5px 10px;
+}
+.summary-c .summary-figure {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.summary-c .summary-icon {
+  justify-self: end;
+}
+@container summary-preview (max-width: 310px) {
+  .summary-a .summary-size {
+    flex-basis: 100%;
+  }
+  .summary-c .summary-figures {
+    flex-basis: 100%;
+  }
+}
+.summary-large .summary-card,
+.device.large .summary-card {
+  gap: 13px;
+}
+.summary-large .summary-status,
+.summary-large .summary-button,
+.summary-large .summary-pending,
+.device.large .summary-status,
+.device.large .summary-button,
+.device.large .summary-pending {
+  font-size: 20px;
+}
+.summary-large .summary-telemetry,
+.summary-large .summary-feedback,
+.summary-large .summary-alert,
+.summary-large .summary-b .summary-total,
+.device.large .summary-telemetry,
+.device.large .summary-feedback,
+.device.large .summary-alert,
+.device.large .summary-b .summary-total {
+  font-size: 17px;
+}
+.summary-large .summary-size,
+.device.large .summary-size {
+  font-size: 20px;
+}
+.summary-large.summary-a .summary-figures,
+.device.large .summary-a .summary-figures {
+  font-size: 14px;
+  column-gap: 7px;
+}
+.summary-large.summary-a .summary-unit,
+.device.large .summary-a .summary-unit {
+  font-size: 13px;
+}
+.summary-large.summary-a .summary-size,
+.device.large .summary-a .summary-size {
+  flex-basis: 100%;
+}
+.summary-large.summary-c .summary-figures,
+.device.large .summary-c .summary-figures {
+  flex-basis: 100%;
+}
+.summary-large .summary-figure,
+.device.large .summary-figure {
+  gap: 4px;
+}
+.summary-large .summary-actions,
+.device.large .summary-actions {
+  display: grid;
+  gap: 5px;
+}
+.summary-large .summary-remove,
+.device.large .summary-remove {
+  justify-self: end;
+}
+.summary-large.summary-a .summary-actions,
+.device.large .summary-a .summary-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+.summary-large.summary-a .summary-remove,
+.device.large .summary-a .summary-remove {
+  justify-self: stretch;
+}
+.summary-large.summary-b .summary-remove,
+.device.large .summary-b .summary-remove {
+  justify-self: center;
+}
+
+.title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 8px;
+  color: var(--ink);
+  align-items: center;
+}
+
+.title-row .title-heading {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.14;
+}
+
+.device.large .title-row .title-heading {
+  font-size: 40px;
+}
+
+.title-row .title-action {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.title-row .title-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.title-row .title-glyph {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  box-sizing: border-box;
+}
+
+.title-row .title-glyph svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.title-top .title-action,
+.title-top-circle .title-action {
+  align-self: start;
+}
+
+.title-top .title-heading,
+.title-top-circle .title-heading {
+  align-self: start;
+  margin-block-start: 6px;
+}
+
+.device.large .title-top .title-heading,
+.device.large .title-top-circle .title-heading {
+  margin-block-start: 0;
+}
+
+.title-adjacent {
+  grid-template-columns: minmax(0, max-content) 44px;
+}
+
+.title-adjacent .title-glyph,
+.title-top-circle .title-glyph {
+  background: var(--control);
+  border-radius: 50%;
+}
+
+.title-bottom {
+  gap: 4px;
+  align-items: end;
+}
+
+.title-bottom .title-heading {
+  align-self: center;
+}
+
+.title-bottom .title-glyph {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.server-screen {
+  background: var(--bg);
+  color: var(--ink);
+  font-size: .875em;
+  line-height: 1.35;
+}
+.server-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.server-wordmark,
+.server-header-profile,
+.server-status,
+.server-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.server-wordmark {
+  flex: none;
+  font-weight: 700;
+}
+.server-header-profile {
+  min-width: 0;
+  justify-content: flex-end;
+  color: var(--muted);
+  text-align: right;
+}
+.server-header-profile > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.server-indicator {
+  display: block;
+  flex: 0 0 .53em;
+  width: .53em;
+  height: .53em;
+  border-radius: 50%;
+  background: var(--connected);
+}
+.server-indicator[data-tone="attention"] {
+  background: transparent;
+  outline: 2px solid var(--danger);
+  outline-offset: 1px;
+}
+.server-content {
+  display: grid;
+  gap: 12px;
+  padding: 8px 16px 20px;
+}
+.server-title {
+  margin: 0;
+  font-size: 2em;
+  font-weight: 750;
+  line-height: 1.1;
+}
+.server-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.server-card strong {
+  font-size: 1.22em;
+  overflow-wrap: anywhere;
+}
+.server-card p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.server-card.server-profile,
+.server-profile-address,
+.server-identity,
+.server-storage,
+.server-form,
+.server-form-flow {
+  display: grid;
+  gap: 12px;
+}
+.server-profile-address,
+.server-identity {
+  gap: 4px;
+  min-width: 0;
+}
+.server-profile-heading,
+.server-rows-heading,
+.server-banner-identity,
+.server-banner-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.server-profile-heading > *,
+.server-rows-heading > *,
+.server-banner-identity > *,
+.server-banner-footer > * {
+  min-width: 0;
+}
+.server-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--control);
+  color: var(--accent);
+}
+.server-glyph svg,
+.server-button svg,
+.server-status svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.server-glyph svg {
+  width: 20px;
+  height: 20px;
+}
+.server-divider {
+  border-top: 1px solid var(--line);
+}
+.server-label,
+.server-facts dt {
+  font-weight: 650;
+  color: var(--muted);
+}
+.server-address {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.server-status {
+  color: var(--connected);
+  gap: 6px;
+  font-weight: 650;
+}
+.server-status[data-tone="attention"],
+.server-storage .server-glyph {
+  color: var(--danger);
+}
+.server-rows-heading,
+.server-banner-footer {
+  justify-content: space-between;
+}
+.server-facts {
+  margin: 10px 0 0;
+}
+.server-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 7.9em) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.server-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.server-banner {
+  padding: 0;
+  overflow: hidden;
+}
+.server-banner-identity {
+  align-items: flex-start;
+  padding: 16px;
+  background: var(--summary);
+  color: var(--summary-ink);
+}
+.server-banner-identity .server-glyph {
+  color: var(--summary-ink);
+  background: rgba(255, 255, 255, .12);
+}
+.server-banner-identity .server-address {
+  color: var(--summary-muted);
+  margin-top: 4px;
+}
+.server-banner-footer {
+  padding: 12px 16px;
+}
+.server-button {
+  justify-content: center;
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.server-button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.server-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.server-button-primary {
+  background: var(--action);
+  color: var(--action-ink);
+}
+.server-button-secondary {
+  background: var(--control);
+  color: var(--ink);
+}
+.server-button-quiet {
+  background: transparent;
+  color: var(--accent);
+}
+.server-button-danger {
+  width: 100%;
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.server-empty {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+}
+.server-empty-profile {
+  justify-items: center;
+  text-align: center;
+  padding-block: 24px;
+}
+.server-empty-rows {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.server-empty-rows .server-button {
+  grid-column: 1 / -1;
+}
+.server-empty-banner {
+  justify-items: start;
+}
+.server-empty-banner .server-glyph {
+  background: var(--summary);
+  color: var(--summary-ink);
+}
+.server-form fieldset {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 12px;
+}
+.server-form label {
+  display: grid;
+  gap: 5px;
+  font-weight: 650;
+}
+.server-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+.server-form input::placeholder {
+  color: var(--muted);
+}
+.server-form small,
+.server-optional {
+  color: var(--muted);
+  font-weight: 400;
+}
+.server-form small {
+  font-size: .87em;
+}
+.server-form-actions,
+.server-confirmation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.server-form-actions .server-button-primary {
+  flex: 1;
+}
+.server-form-profile .server-form-actions,
+.server-form-banner .server-form-actions {
+  display: grid;
+}
+.server-form-banner .server-form-actions {
+  grid-template-columns: 1fr auto;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.server-confirmation {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--control);
+}
+.server-confirmation p,
+.server-confirmation code {
+  flex-basis: 100%;
+}
+.server-confirmation code {
+  overflow-wrap: anywhere;
+}
+.device.large .server-header,
+.server-large .server-header {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.device.large .server-header-profile,
+.server-large .server-header-profile {
+  flex-basis: 100%;
+  flex-direction: row-reverse;
+  text-align: left;
+}
+.device.large .server-facts > div,
+.server-large .server-facts > div,
+.device.large .server-form-banner .server-form-actions,
+.server-large .server-form-banner .server-form-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+.device.large .server-rows-heading,
+.device.large .server-banner-footer,
+.server-large .server-rows-heading,
+.server-large .server-banner-footer {
+  align-items: stretch;
+  flex-direction: column;
+}
+.device.large .server-form-actions,
+.server-large .server-form-actions {
+  display: grid;
+}
+
+</style>
+</head>
+<body>
+<main>
+  <header class="page-head">
+    <div><span class="brand-mark"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPgogIDx0aXRsZT5GbG9vZGxpZ2h0IFNob3JlIEJlYW08L3RpdGxlPgogIDxwYXRoIGZpbGw9IiNkY2VhOWIiIGQ9Ik0zOCAxOWMtNiAxMC0xMiAxOC0xMiAyNWExMiAxMiAwIDAgMCAyNCAwYzAtNy02LTE1LTEyLTI1WiIvPgogIDxwYXRoIGZpbGw9IiNkY2VhOWIiIGQ9Ik01NyAzOGMxMy0zIDI4LTEwIDQ2LTE3IDMtMSA1IDAgNSA0djMyYzAgNC0yIDUtNSA0LTE3LTgtMzMtMTItNDYtMTRaIi8+CiAgPHBhdGggZmlsbD0iIzhiYzllYiIgZD0iTTMxIDYxaDE0bDEwIDI4YzE0IDAgMjMgOSAzNSA4IDUgMCA5LTIgMTMtNGE0IDQgMCAwIDEgNCA3Yy04IDQtMTQgNi0yMSA1LTE0IDAtMjItOC0zNi04LTEyIDAtMjAgNy0zNSA3YTQgNCAwIDEgMSAwLThjMyAwIDUgMCA4LTFaIi8+Cjwvc3ZnPgo=" alt="Floodlight"></span>
+    <h1>Torrent Details and Server UX</h1>
+    <p>Compare three treatments in each track. Use the shared preview controls to check how each design adapts.</p></div>
+  </header>
+  <nav class="gallery-nav" aria-label="Design tracks">
+    <a href="#review-1a">Revised 1A</a><a href="#summary">Summary and actions</a><a href="#name">Title and pencil</a><a href="#server">Server pane</a><a href="#compose">Compose Torrent Details</a>
+  </nav>
+  <section class="gallery-section" id="review-1a" aria-labelledby="review-1a-heading">
+    <div class="section-title"><div><h2 id="review-1a-heading">Revised 1A · Transfer summary</h2><p class="section-intro">The downloaded amount and percentage share one line. Matching buttons sit side by side at standard text and stack full width at accessibility text sizes. The approved top-trailing circle pencil is shown in context.</p></div></div>
+    <div class="review-grid" id="review-1a-examples"></div>
+  </section>
+  <div class="settings" aria-label="Shared preview controls">
+    <label>Appearance<select id="look"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label>Screen width<select id="width"><option value="normal">390 pt</option><option value="narrow">320 pt</option></select></label>
+    <label>Text size<select id="text-size"><option value="regular">Standard</option><option value="large">Accessibility</option></select></label>
+    <label>Torrent title<select id="torrent-name"><option value="long">Long original</option><option value="short">Short original</option><option value="friendly">Saved friendly</option><option value="token">Unbroken token</option></select></label>
+    <label>Transfer state<select id="transfer-state"><option value="downloading">Downloading</option><option value="paused">Paused</option><option value="pending">Command pending</option><option value="unavailable">Metrics unavailable</option><option value="transfer">Unconfirmed transfer</option><option value="removal">Unconfirmed removal</option><option value="server">Actionable server message</option></select></label>
+  </div>
+  <section class="gallery-section" id="summary" aria-labelledby="summary-heading">
+    <div class="section-title"><div><h2 id="summary-heading">Summary and actions</h2><p class="section-intro">Size leads. Download, upload, and ETA sit to its right. Transfer and removal actions live inside the island.</p></div></div>
+    <div class="options" id="summary-options"></div>
+  </section>
+  <section class="gallery-section" id="name" aria-labelledby="name-heading">
+    <div class="section-title"><div><h2 id="name-heading">Title and pencil</h2><p class="section-intro">Each title reserves a 44 pt target for the pencil and uses up to two lines.</p></div></div>
+    <div class="options" id="title-options"></div>
+  </section>
+  <section class="gallery-section" id="server" aria-labelledby="server-heading">
+    <div class="section-title"><div><h2 id="server-heading">Server pane</h2><p class="section-intro">Compare the configured, edit, empty, and connection issue states.</p></div>
+      <div class="scenario"><label>Server state<select id="server-state"><option value="configured">Configured</option><option value="edit">Editing</option><option value="empty">Empty</option><option value="add">Adding a server</option><option value="problem">Connection issue</option><option value="storage">Saved profile unavailable</option><option value="rename">Name-only edit offline</option><option value="http">HTTP warning</option><option value="certificate">Certificate trust</option></select></label></div>
+    </div>
+    <div class="options" id="server-options"></div>
+  </section>
+  <section class="gallery-section" id="compose" aria-labelledby="compose-heading">
+    <div class="section-title"><div><h2 id="compose-heading">Compose Torrent Details</h2><p class="section-intro">Pair any summary with any pencil and check them as one header.</p></div></div>
+    <div class="composition-settings"><label>Summary<select id="combined-summary"></select></label><label>Pencil<select id="combined-title"></select></label></div>
+    <div class="composition-preview" id="composition-preview"></div>
+  </section>
+  <dialog id="name-sheet" aria-labelledby="sheet-heading">
+    <form method="dialog"><h2 id="sheet-heading">Full Name</h2><p id="sheet-original"></p><button>Done</button></form>
+  </dialog>
+</main>
+<script>
+function icon(name) { return `<span class="icon icon-${name}" aria-hidden="true"></span>`; }
+function brandMark() { return '<span class="brand-mark" aria-hidden="true"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPgogIDx0aXRsZT5GbG9vZGxpZ2h0IFNob3JlIEJlYW08L3RpdGxlPgogIDxwYXRoIGZpbGw9IiNkY2VhOWIiIGQ9Ik0zOCAxOWMtNiAxMC0xMiAxOC0xMiAyNWExMiAxMiAwIDAgMCAyNCAwYzAtNy02LTE1LTEyLTI1WiIvPgogIDxwYXRoIGZpbGw9IiNkY2VhOWIiIGQ9Ik01NyAzOGMxMy0zIDI4LTEwIDQ2LTE3IDMtMSA1IDAgNSA0djMyYzAgNC0yIDUtNSA0LTE3LTgtMzMtMTItNDYtMTRaIi8+CiAgPHBhdGggZmlsbD0iIzhiYzllYiIgZD0iTTMxIDYxaDE0bDEwIDI4YzE0IDAgMjMgOSAzNSA4IDUgMCA5LTIgMTMtNGE0IDQgMCAwIDEgNCA3Yy04IDQtMTQgNi0yMSA1LTE0IDAtMjItOC0zNi04LTEyIDAtMjAgNy0zNSA3YTQgNCAwIDEgMSAwLThjMyAwIDUgMCA4LTFaIi8+Cjwvc3ZnPgo=" alt=""></span>'; }
+function escapeHTML(value) { return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char])); }
+(() => {
+  const confirmation = 'Remove opens the existing confirmation with “Remove Torrent, Keep Data,” “Remove Torrent and Delete Data,” and “Cancel.”';
+  const feedbackNote = 'Keep command failures and unconfirmed outcomes directly below the island, with the corresponding Refresh in its action position. Show actionable Deluge messages inside the island and suppress routine OK.';
+
+  function figure(symbol, label, value, unit) {
+    const reading = value === '—' ? 'Unavailable' : [value, unit].filter(Boolean).join(' ');
+    return `<div class="summary-figure" role="img" aria-label="${label}, ${reading}">
+      <span aria-hidden="true" class="summary-icon">${icon(symbol)}</span>
+      <span aria-hidden="true" class="summary-reading">${value}${unit ? ` <span class="summary-unit">${unit}</span>` : ''}</span>
+    </div>`;
+  }
+
+  function render(variant, {state = 'downloading', large = false, feedback = ''} = {}) {
+    const paused = state === 'paused';
+    const pending = state === 'pending';
+    const unavailable = state === 'unavailable';
+    const transfer = paused ? 'Resume' : 'Pause';
+    const serverError = feedback === 'server';
+    const removalError = feedback === 'removal';
+    const transferError = feedback === 'transfer';
+    const status = paused ? 'Paused' : unavailable ? 'State unavailable' : 'Downloading';
+    const compact = variant === 'a';
+    const percentage = unavailable ? '—' : '65.3%';
+    const stateHeader = `<div class="summary-status">
+      <span><i aria-hidden="true"></i>${status}</span>
+      ${compact ? '' : `<span role="img" aria-label="${unavailable ? 'Progress unavailable' : 'Progress, 65.3 percent'}">${percentage}</span>`}
+    </div>`;
+    const progress = unavailable ? '' : '<div class="summary-progress" aria-hidden="true"><span></span></div>';
+    const telemetry = `<div class="summary-telemetry">
+      <div class="summary-size"${unavailable ? ' role="img" aria-label="Downloaded size unavailable"' : ''}>${unavailable
+        ? '—' : compact ? `6.40 GiB (${percentage})` : '<span>6.40 GiB</span> <span class="summary-total">of 9.80 GiB</span>'}</div>
+      <div class="summary-figures" role="group" aria-label="Transfer figures">
+        ${figure('down', 'Download speed', unavailable ? '—' : paused ? '0' : '12.8', unavailable ? '' : 'MiB/s')}
+        ${figure('up', 'Upload speed', unavailable ? '—' : paused ? '0' : '640', unavailable ? '' : 'KiB/s')}
+        ${figure('clock', 'Estimated time remaining', unavailable || paused ? '—' : '4m 36s', '')}
+      </div>
+    </div>`;
+
+    const transferButton = pending
+      ? '<span class="summary-pending" role="status"><i aria-hidden="true"></i>Updating transfer…</span>'
+      : transferError
+      ? '<button type="button" class="summary-button summary-primary" data-summary-action="refresh-transfer">Refresh transfer</button>'
+      : unavailable ? ''
+      : `<button type="button" class="summary-button summary-primary" data-summary-action="${transfer.toLowerCase()}"${removalError ? ' disabled' : ''}><span aria-hidden="true" class="summary-icon">${icon(paused ? 'play' : 'pause')}</span>${transfer}</button>`;
+    const removeButton = removalError
+      ? '<button type="button" class="summary-button summary-remove" data-summary-action="refresh-removal">Refresh removal</button>'
+      : `<button type="button" class="summary-button summary-remove" data-summary-action="remove" aria-label="Remove torrent"${pending ? ' disabled' : ''}><span aria-hidden="true" class="summary-icon">${icon('trash')}</span>Remove</button>`;
+    const buttons = `<div class="summary-actions">${transferButton}${removeButton}</div>`;
+    const serverMessage = serverError
+      ? `<div class="summary-alert" role="status"><span aria-hidden="true" class="summary-icon">${icon('warning')}</span>Deluge reports a tracker timeout.</div>` : '';
+    const outcome = transferError ? 'Outcome unconfirmed.' : removalError ? 'Removal unconfirmed.' : '';
+
+    return `<div class="summary-preview summary-${variant}${large ? ' summary-large' : ''}">
+      <section class="summary-card" aria-label="Transfer summary" data-state="${state}">
+        ${stateHeader}
+        ${variant === 'c' ? buttons : ''}
+        ${progress}
+        ${telemetry}
+        ${serverMessage}
+        ${variant === 'c' ? '' : buttons}
+      </section>
+      ${outcome ? `<p class="summary-feedback" role="status"><span aria-hidden="true" class="summary-icon">${icon('warning')}</span>${outcome}</p>` : ''}
+    </div>`;
+  }
+
+  globalThis.summaryOptions = [
+    {
+      id: '1A',
+      name: 'Compact footer',
+      tradeoff: 'The three readings stay in one right-aligned row and move below the downloaded amount at larger text sizes or narrow widths. The matching buttons stack full width at larger text sizes.',
+      notes: `${feedbackNote} ${confirmation}`,
+      render: (settings) => render('a', settings)
+    },
+    {
+      id: '1B',
+      name: 'Vertical figures',
+      tradeoff: 'A right-aligned list grants each reading room for its units and keeps it beside the size on narrow phones. The taller card places Remove below a separate, full-width transfer button.',
+      notes: `${feedbackNote} ${confirmation}`,
+      render: (settings) => render('b', settings)
+    },
+    {
+      id: '1C',
+      name: 'Actions near the state',
+      tradeoff: 'The controls are visible directly below the state and percentage, before the transfer figures. This makes commands easier to reach in a long header and moves the progress bar farther from its percentage.',
+      notes: `${feedbackNote} ${confirmation}`,
+      render: (settings) => render('c', settings)
+    }
+  ];
+})();
+
+{
+  function renderTitle(style, title) {
+    return `<div class="title-row title-${style}">
+      <h3 class="title-heading">${escapeHTML(title)}</h3>
+      <button type="button" class="title-action" data-name-sheet aria-label="View and manage torrent name">
+        <span class="title-glyph" aria-hidden="true">${icon('pencil')}</span>
+      </button>
+    </div>`;
+  }
+
+  const availability = 'Show the pencil for every displayed torrent name, including short originals and saved titles. Reserve its target before measuring the title.';
+  const destination = 'Opens the existing Full Name sheet. The original name remains selectable there and available through Metadata. The sheet keeps its current suggested-title, restore, and copy actions where available.';
+
+  globalThis.titleOptions = [
+    {
+      id: '2A',
+      name: 'Top-edge pencil',
+      tradeoff: 'A plain pencil stays at the top trailing edge, so its position carries across titles and text sizes. On a short title, the space between the text and the pencil weakens their visual association.',
+      availability,
+      destination,
+      render: ({title}) => renderTitle('top', title)
+    },
+    {
+      id: '2B',
+      name: 'Adjacent circle',
+      tradeoff: 'A filled circle sits beside a short title and centers against a two-line title. It looks like part of the name, while its position moves as the title length or text size changes.',
+      availability,
+      destination,
+      render: ({title}) => renderTitle('adjacent', title)
+    },
+    {
+      id: '2C',
+      name: 'Last-line outline',
+      tradeoff: 'An outlined square sits by the last line, near where a reader encounters the ellipsis. A long title or a larger text size moves the control down with the second line.',
+      availability,
+      destination,
+      render: ({title}) => renderTitle('bottom', title)
+    }
+  ];
+  globalThis.approvedTitle = {
+    id: '2A + 2B',
+    name: 'Top-edge circle',
+    render: ({title}) => renderTitle('top-circle', title)
+  };
+}
+
+(() => {
+  const server = {
+    name: 'Studio Deluge',
+    host: 'studio.example.test',
+    address: 'https://studio.example.test:8112/deluge'
+  };
+
+  function header({ name, status, tone }) {
+    return `
+      <header class="server-header">
+        <div class="server-wordmark">${brandMark()}<span>Floodlight</span></div>
+        ${name ? `<div class="server-header-profile">
+          <span>${name}</span>
+          <span class="server-indicator" data-tone="${tone}" role="img" aria-label="${status}"></span>
+        </div>` : ''}
+      </header>`;
+  }
+
+  function action(label, style, target, symbol) {
+    return `<button class="server-button server-button-${style}" type="button" data-server-action="${target}">${symbol ? icon(symbol) : ''}<span>${label}</span></button>`;
+  }
+
+  function statusLine(problem) {
+    return `<span class="server-status" data-tone="${problem ? 'attention' : 'connected'}">
+      ${icon(problem ? 'warning' : 'check')}<span>${problem ? 'Server unreachable' : 'Connected'}</span>
+    </span>`;
+  }
+
+  function identity(status) {
+    return `<div class="server-identity"><strong>${server.name}</strong>${status ? statusLine(status === 'problem') : ''}</div>`;
+  }
+
+  function details(variant, problem) {
+    const edit = action('Edit', 'secondary', 'edit', 'pencil');
+    const address = `<span class="server-address">${server.address.replace('/deluge', '<wbr>/deluge')}</span>`;
+    const message = problem ? '<p class="server-problem-copy">Floodlight could not reach the Deluge Web server.</p>' : '';
+    if (variant === 'profile') {
+      return `<article class="server-card server-profile">
+        <div class="server-profile-heading"><span class="server-glyph">${icon('server')}</span>${identity(problem ? 'problem' : 'configured')}</div>
+        <div class="server-divider"></div>
+        <div class="server-profile-address"><span class="server-label">Deluge Web URL</span>${address}</div>
+        ${message}
+        ${edit}
+      </article>`;
+    }
+    if (variant === 'rows') {
+      return `<article class="server-card server-rows">
+        <div class="server-rows-heading">${identity()}${edit}</div>
+        <dl class="server-facts">
+          <div><dt>Deluge Web URL</dt><dd>${address}</dd></div>
+          <div><dt>Connection</dt><dd>${statusLine(problem)}${message}</dd></div>
+        </dl>
+      </article>`;
+    }
+    return `<article class="server-card server-banner">
+      <div class="server-banner-identity"><span class="server-glyph">${icon('server')}</span><div>${identity()}${address}</div></div>
+      <div class="server-banner-footer"><div>${statusLine(problem)}${message}</div>${edit}</div>
+    </article>`;
+  }
+
+  function form(variant, state, confirmation) {
+    const adding = state === 'add';
+    const passwordHelp = adding ? '' : '<small>Leave blank to keep the saved password.</small>';
+    const modal = confirmation === 'http' ? `<aside class="server-confirmation">
+      <strong>Unencrypted HTTP connection</strong>
+      <p>Your password will be sent unencrypted to studio.example.test on port 8112.</p>
+      ${action('Continue with HTTP', 'primary', 'accept-http')}${action('Cancel', 'quiet', 'decline-http')}
+    </aside>` : confirmation === 'certificate' ? `<aside class="server-confirmation">
+      <strong>Verify the server certificate</strong>
+      <p>studio.example.test · port 8112</p>
+      <p>Compare the SHA-256 fingerprint with the one on your server before trusting it.</p>
+      <code>9C:72:17:8A:41:E0:2B:15:B4:11:CC:53:80:4D:7F:1A:62:38:26:83:9D:B2:19:7E:5C:60:69:7E:37:E3:BB:02</code>
+      ${action('Copy fingerprint', 'secondary', 'copy-fingerprint')}
+      ${action('Trust certificate', 'primary', 'accept-certificate')}${action('Cancel', 'quiet', 'decline-certificate')}
+    </aside>` : '';
+    return `<div class="server-form-flow">
+      <form class="server-card server-form server-form-${variant}">
+        <fieldset ${confirmation ? 'disabled' : ''}>
+          <label><span>Deluge Web URL</span><input type="url" autocomplete="url" placeholder="https://" value="${adding ? '' : confirmation === 'http' ? server.address.replace('https:', 'http:') : server.address}"></label>
+          <label><span>Password</span><input type="password" placeholder="Deluge Web password">${passwordHelp}</label>
+          <label><span>Server name <span class="server-optional">(optional)</span></span><input type="text" placeholder="${server.host}" value="${adding ? '' : server.name}"></label>
+        </fieldset>
+        ${confirmation ? modal : `<div class="server-form-actions">
+          ${action(state === 'rename' ? 'Save Name' : 'Save &amp; Test', 'primary', state === 'rename' ? 'save-name' : 'save-test')}
+          ${action('Cancel', 'quiet', 'cancel')}
+        </div>`}
+      </form>
+      ${adding || confirmation ? '' : action('Forget Server', 'danger', 'forget', 'trash')}
+    </div>`;
+  }
+
+  function empty() {
+    return action('Add Server', 'primary', 'add', 'plus');
+  }
+
+  function render(variant, { state, large, problem, confirmation }) {
+    const hasProfile = !['empty', 'add', 'storage'].includes(state) && !(state === 'problem' && problem === 'storage');
+    const storage = state === 'storage' || (state === 'problem' && problem === 'storage');
+    const offline = state === 'problem' && !storage || state === 'rename';
+    const heading = state === 'add' ? 'Add Server' : ['edit', 'rename'].includes(state) ? 'Edit Server' : 'Server';
+    const name = hasProfile ? server.name : storage ? 'Saved server' : '';
+    return `<div class="server-screen server-${variant}${large ? ' server-large' : ''}">
+      ${header({ name, status: storage ? 'Saved connection unavailable' : offline ? 'Server unreachable' : 'Connected', tone: storage || offline ? 'attention' : 'connected' })}
+      <section class="server-content" aria-label="Server">
+        <h2 class="server-title">${heading}</h2>
+        ${storage ? `<article class="server-card server-storage">
+          <span class="server-glyph">${icon('warning')}</span>
+          <strong>Saved connection unavailable</strong>
+          <p>Floodlight could not read the saved connection from the Keychain.</p>
+          ${action('Retry', 'secondary', 'retry-storage')}
+        </article>` : state === 'empty' ? empty() : ['edit', 'add', 'rename'].includes(state) ? form(variant, state, confirmation) : details(variant, offline)}
+      </section>
+    </div>`;
+  }
+
+  globalThis.serverOptions = [
+    { id: '3A', name: 'Profile Card', tradeoff: 'The name and connection state read together. A full-width Edit target adds height.', render: (settings) => render('profile', settings) },
+    { id: '3B', name: 'Settings Rows', tradeoff: 'Labels make the URL and connection state easy to find. Longer values wrap into the next line.', render: (settings) => render('rows', settings) },
+    { id: '3C', name: 'Navy Identity', tradeoff: 'The navy panel gives the server a strong visual identity. The address and Edit sit in different areas of the card.', render: (settings) => render('banner', settings) }
+  ];
+})();
+
+const torrentNames = {
+  long:'Northern Lights S02E03 – A Winter Crossing (1080p Remux)', short:'Northern Lights',
+  friendly:'Northern Lights · S02E03', token:'NorthernLightsS02E03AWinterCrossing1080pRemuxDolbyVisionExtendedEdition'
+};
+const controls = Object.fromEntries(['look','width','text-size','torrent-name','transfer-state','server-state','combined-summary','combined-title'].map(id => [id, document.getElementById(id)]));
+function setChoices(select, items) {
+  select.innerHTML = items.map(option => `<option value="${option.id}">${option.id} · ${escapeHTML(option.name)}</option>`).join('');
+}
+setChoices(controls['combined-summary'], summaryOptions);
+const compositionTitles = [approvedTitle, ...titleOptions];
+setChoices(controls['combined-title'], compositionTitles);
+
+function detail(summary, title, name, transfer, showTabs = true) {
+  const sections = transfer.large ? `<div class="detail-accordion">Overview ${icon('chevron')}</div>` : '<div class="detail-tabs"><span class="selected">Overview</span><span>Files</span><span>Trackers</span><span>Peers</span><span>More</span></div>';
+  return `<div class="device-content"><div class="detail-nav"><span class="nav-back">${icon('chevron')} Torrents</span><span class="nav-refresh" role="img" aria-label="Refresh torrent">${icon('refresh')}</span></div>${title.render(name)}${summary.render(transfer)}${showTabs ? sections : ''}</div>`;
+}
+
+const reviewExamples = [
+  {label:'Light · Standard text · 390 pt', look:'light', large:false, state:'downloading'},
+  {label:'Light · Accessibility text · 320 pt', look:'light', large:true, state:'downloading'},
+  {label:'Dark · Accessibility text · 320 pt', look:'dark', large:true, state:'paused'}
+];
+document.getElementById('review-1a-examples').innerHTML = reviewExamples.map(example => {
+  const {label, look, large, state} = example;
+  const markup = detail(summaryOptions[0], approvedTitle, {title:torrentNames.long}, {large, state});
+  return `<figure class="review-example${large ? ' narrow' : ''}" data-look="${look}"><figcaption>${label}</figcaption><div class="device${large ? ' large' : ''}">${markup}</div></figure>`;
+}).join('');
+function render() {
+  document.documentElement.dataset.look = controls.look.value;
+  document.documentElement.dataset.width = controls.width.value;
+  const large = controls['text-size'].value === 'large';
+  const kind = controls['torrent-name'].value;
+  const transferState = controls['transfer-state'].value;
+  const feedback = ['transfer', 'removal', 'server'].includes(transferState) ? transferState : '';
+  const transfer = { state:feedback ? 'downloading' : transferState, large, feedback };
+  const name = { title:torrentNames[kind], kind, large };
+  const serverState = controls['server-state'].value;
+  const confirmation = ['http', 'certificate'].includes(serverState) ? serverState : '';
+  const server = { state:confirmation ? 'edit' : serverState, large, confirmation };
+  const device = markup => `<div class="device${large ? ' large' : ''}${controls.width.value === 'narrow' ? ' narrow' : ''}">${markup}</div>`;
+  const options = (items, display) => items.map(option => `<article class="option"><h3 class="option-head"><span class="option-id">${option.id}</span>${escapeHTML(option.name)}</h3>${device(display(option))}<p class="option-note">${escapeHTML(option.tradeoff)}</p></article>`).join('');
+  document.getElementById('summary-options').innerHTML = options(summaryOptions, option => detail(option, titleOptions[0], name, transfer, false));
+  document.getElementById('title-options').innerHTML = options(titleOptions, option => detail(summaryOptions[0], option, name, transfer, false));
+  document.getElementById('server-options').innerHTML = options(serverOptions, option => option.render(server));
+  const chosenSummary = summaryOptions.find(option => option.id === controls['combined-summary'].value);
+  const chosenTitle = compositionTitles.find(option => option.id === controls['combined-title'].value);
+  document.getElementById('composition-preview').innerHTML = `${device(detail(chosenSummary, chosenTitle, name, transfer))}<p>${escapeHTML(chosenSummary.id + ' · ' + chosenSummary.name)}<br>${escapeHTML(chosenTitle.id + ' · ' + chosenTitle.name)}</p>`;
+}
+Object.values(controls).forEach(control => control.addEventListener('change', render));
+document.addEventListener('click', event => {
+  if (event.target.closest('[data-name-sheet]')) {
+    const kind = event.target.closest('.review-example') ? 'long' : controls['torrent-name'].value;
+    document.getElementById('sheet-original').textContent = torrentNames[kind === 'friendly' ? 'long' : kind];
+    document.getElementById('name-sheet').showModal();
+  }
+  const serverButton = event.target.closest('[data-server-action]');
+  const destinations = { edit:'edit', add:'add', cancel:'configured', 'decline-http':'edit', 'decline-certificate':'edit' };
+  const target = serverButton && destinations[serverButton.dataset.serverAction];
+  if (target) {
+    controls['server-state'].value = serverButton.dataset.serverAction === 'cancel' && controls['server-state'].value === 'add' ? 'empty' : target;
+    render();
+  }
+});
+render();
+</script>
+</body>
+</html>
