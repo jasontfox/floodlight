@@ -93,17 +93,24 @@ struct TorrentInspectorSummary<Footer: View>: View {
     private func stackedReadings(_ completion: InspectorCompletion, fields: [InspectorField]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             completionReading(completion)
-            metrics(fields)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            ViewThatFits(in: .horizontal) {
+                metrics(fields)
+                    .fixedSize(horizontal: true, vertical: false)
+                metrics(fields, font: .caption2)
+                    .fixedSize(horizontal: true, vertical: false)
+                metrics(fields)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
-    private func metrics(_ fields: [InspectorField]) -> some View {
+    private func metrics(_ fields: [InspectorField], font: Font = .caption) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             metric("Download speed", icon: "arrow.down", field: fields.first { $0.id == "download_payload_rate" })
             metric("Upload speed", icon: "arrow.up", field: fields.first { $0.id == "upload_payload_rate" })
             metric("Estimated time remaining", icon: "clock", field: fields.first { $0.id == "eta" })
         }
+        .font(font)
     }
 
     private func metric(_ title: LocalizedStringKey, icon: String, field: InspectorField?) -> some View {
@@ -116,7 +123,6 @@ struct TorrentInspectorSummary<Footer: View>: View {
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
         .foregroundStyle(palette.summaryText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
