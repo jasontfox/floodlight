@@ -1,0 +1,36 @@
+# Server pane and header
+
+Use the approved **3A Profile Card** and its inline form in the Server tab. Follow the existing Floodlight palette, typography, and spacing. [Approved Server visuals](https://github.com/jasontfox/floodlight/blob/bbe36d45a99feff514c0934995a68d701484dae4/docs/features/torrent-details-server-ux/visual-options.md#3-server-pane-and-header) · [Floodlight design reference](../../../DESIGN.md)
+
+## Screen states
+
+| State | Presentation |
+| --- | --- |
+| Saved profile | On a bordered surface, group the display name with the visible connection state. Show the saved Deluge Web URL in a labeled, full-width, read-only row that wraps long hosts and paths. Put connection problems in the card and place a full-width **Edit** action below the address and any problem. |
+| No profile | Show a single primary **Add Server** action under the Server title. |
+| Keychain unavailable | Show **Saved connection unavailable**, the Keychain read error, and **Retry**. Retry reads the existing item. A readable profile leads to the card, a confirmed missing item leads to **Add Server**, and another failure keeps the recovery view. Configure or forget a profile only after resolving the read. |
+| Adding or editing | Replace the card in the Server tab with the existing form and the **Add Server** or **Edit Server** title. Reuse the URL and secure password fields and add **Server name (optional)** underneath. In Edit, show **Forget Server** with a red destructive treatment and trash icon below the form. |
+
+Across tabs, the branded header shows the committed friendly name or the normalized endpoint host with a status indicator. Status is available to VoiceOver, including **Connected**, while detailed status text and errors appear in Server. When no profile exists, the header has an accessible **No server** state. For read failure, use the unavailable state without inferring a server identity. At narrow widths and larger Dynamic Type sizes, let the header reflow so both the brand and server identity remain legible.
+
+## Editing and storage
+
+- Start Edit with the saved URL and name and a blank password. The credential-retention hint applies only while the draft URL resolves to the same normalized endpoint. **Cancel** discards the draft and returns to the saved card or empty state. Clear the password at the end of the edit. Keep validation and operation errors beside the form and present the committed profile and current connection state in the card.
+- Trim surrounding whitespace from the name. Treat a blank result as absent and use the endpoint host. Store the optional name with the existing Keychain profile. Profiles with no name field decode with the same endpoint, password, and fingerprint and display the host.
+- Offer **Save Name** when the resolved endpoint matches the saved endpoint, the password field is blank, and the normalized name differs. Save locally even offline. Publish the new name to the card and header only after a successful Keychain write. On write failure, keep the previous committed name and show the error with the draft available for retry. The local write preserves endpoint identity, password, fingerprint, active client, status, and profile revision. Existing queue, torrent inspector, and transfer scopes continue using the same connection. This path makes no Deluge request.
+- Use **Save & Test** for Add, endpoint or password changes, and an unchanged form used to retest. Keep the existing default HTTPS normalization, confirmation for a new or changed HTTP endpoint, and self-signed certificate verification with a copyable fingerprint. A blank password reuses the saved credential only for the same endpoint. A saved pin belongs to that endpoint. Keep the old profile and active connection when validation, approval, testing, or persistence fails. On success, publish the tested connection and name together and preserve the current scope invalidation rules for changes to endpoint, password, or pin.
+- Preserve the existing pending and confirmation guards. Show progress for a test and keep the form draft through HTTP or certificate confirmation. Declining a confirmation returns to that draft. Full form cancellation returns to the committed view. **Forget Server** calls the existing local cleanup for the saved profile and its torrent titles. On success, clear the draft and return to **Add Server**. Show a cleanup failure in the form and continue to show the stored profile until its removal succeeds.
+
+## Tradeoffs and risks
+
+The full-width card uses more vertical space and gives long URLs their own row. Inline editing follows the approved form and keeps URL, credential, and certificate actions in the Server tab. A sheet would introduce a second navigation surface for the same flow.
+
+Keeping the name with the Keychain profile ties its lifetime to the connection and gives combined edits a single persistence step. A separate preference would need coordination when replacing or forgetting a connection. Stored-profile equality must distinguish metadata changes from connection changes because a revision change resets queue and inspector state. Keep the Keychain error path distinct from a missing item so a locked or unreadable profile leads to retry. Forget still uses two stores, so a Keychain deletion failure can occur after local torrent titles have been removed. Surface that failure and retain the profile for retry.
+
+## Acceptance checks
+
+- Open a legacy saved profile with a long URL and no name. Verify the host fallback in the card and across tabs, the wrapped scheme, host, port, and path in the read-only URL, the full-width **Edit** target, and the empty password field. Verify the card can communicate an offline failure while the header exposes the state to VoiceOver without visible **Connected**.
+- From an empty profile, open **Add Server**, cancel, and verify the simple empty view. Simulate a Keychain read failure, verify **Retry** and the unavailable state, then retry with a readable profile and with a confirmed missing item.
+- Save, rename, and clear the friendly name while offline and verify the result after relaunch. Check that a name-only save preserves the endpoint, credential, fingerprint, client, profile revision, queue, and transfer or inspector scope. Inject a write failure and verify the old name in the header, the draft and error in the form, and successful retry. Cancel an unsaved edit and verify the next editor starts from committed values.
+- Exercise **Save & Test** with the same endpoint and blank password, a changed password, and a changed endpoint. Verify the existing HTTP and certificate approval, decline, and fingerprint copy paths. Check that rejection, failed authentication, or failed Keychain persistence keeps the prior profile, and a successful test commits the name and candidate connection together.
+- Forget a saved profile from Edit and verify local cleanup and the empty view. Exercise cleanup failure and verify the error and retained profile. Inspect light and dark appearance, a narrow phone width, and accessibility text sizes with long names and endpoints. Verify readable wrapping, at least 44 pt action targets, meaningful VoiceOver labels, and status and destructive actions conveyed with text or accessible labels in addition to color.
