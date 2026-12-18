@@ -9,15 +9,21 @@ Compare serial baseline and candidate with coverage enabled using the same Mac, 
 | Existing native test | Required behavior and proposed ownership |
 | --- | --- |
 | `testTorrentsOpensServerAndAllTabsAreReachable` | Keep tab, server shortcut, hit-region, and About assertions native. |
-| `testHTTPConfirmationCanBeCancelled` | Keep both confirmation choices, cancellation text, retained URL, absence of Forget, and editor dismissal. Candidate for absorbing the Add/Cancel test. |
-| `testEmptyServerCanOpenAndCancelAdd` | Keep the initial header and hidden editor, 44-point Add control, displayed name and URL fields, and cancellation returning to Add. Move the full assertions to the HTTP flow if combining, including immediate Cancel before any edit and opening again for HTTP. Measure the saved launch against the extra navigation. |
+| `testHTTPConfirmationCanBeCancelled` | Check both choices are visible and select Cancel. Keep the hidden confirmation, retained typed URL, absent Forget, Add Server title, cancellation text, and editor dismissal returning to Add with hidden URL. |
+| `testEmptyServerCanOpenAndCancelAdd` | Keep the Server title, hidden URL, 44-point Add target, Add Server title, visible name and URL fields, absent Forget, and immediate Cancel returning to Add and hiding URL. A combined test runs these assertions, then reopens Add and runs the HTTP scenario. |
 | `testSavedServerOpensReadOnlyAndCancelRestoresCommittedDraft` | Keep read-only card, host and identity, accessible status, Edit size, and saved values after cancelling edits native. |
 | `testSaveNameUpdatesServerCardAndSharedHeader` | Keep display-name entry, committed card and header changes, and cross-tab propagation. |
 | `testServerTransitionsReturnToTopAtMaximumDynamicType` | Keep native viewport and hitability checks through Retry, Edit, and Cancel at maximum Dynamic Type. |
 | `testRetryReadsSavedProfile` and `testRetryWithMissingProfileOpensEmptyState` | Keep distinct native destination assertions. Factor shared baseline assertions only if useful. Existing model tests complement both outcomes. |
 | `testAppearanceSelectionSurvivesRelaunch` | Keep control labels, selection, hit size, and a real relaunch checking persistence. |
 
-First measure cold full-suite execution, then separate build-for-testing from warm test execution to quantify overhead. Compare an isolated two-worker test run if feasible. Keep GitHub execution unchanged unless a comparable check proves faster execution with the same evidence and reliability. Any combined test must retain the old interactions and assertions without materially worsening feedback. If the experiment shows no repeatable improvement, retain the cases and record the baseline for the exact-tree evidence work. Use temporary regressions in scratch to spot-check important preserved behaviors.
+First measure cold full-suite execution, then separate build-for-testing from warm test execution to quantify overhead. Compare an isolated two-worker test run if feasible. Use three matched comparisons for any performance change selected for CI, including a cold comparison. Also compare equivalent hosted runs on the pinned image and separate queue time before claiming a GitHub improvement. Any combined test must retain the old interactions and assertions. Use temporary regressions in scratch to spot-check important preserved behaviors.
+
+## Alternatives and risks
+
+- Keep both editor tests if combining them saves little time or makes an early failure hide a separate assertion. Keeping them costs one launch but lets the failure in either scenario surface independently.
+- Keep hosted serial execution unless parallel workers reliably shorten comparisons. Parallel workers consume additional simulator memory and can change fixture behavior. Build-for-testing can make repeated local runs cheaper, but splitting a one-shot hosted run adds overhead if the products cannot be reused.
+- Keep production coverage and test behavior comparisons on matched machines, configurations, and source revisions. Record telemetry differences and cold versus warm simulator state. If the comparison is inconclusive, retain the existing cases and hosted invocation and publish the baseline for the next increment.
 
 ## Export compliance
 
