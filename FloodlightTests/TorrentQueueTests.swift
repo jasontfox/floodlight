@@ -109,9 +109,12 @@ final class TorrentQueueTests: XCTestCase {
 
     @MainActor
     func testPreCanceledStoreSnapshotPreservesStatusAndResult() async {
-        let store = ConnectionStore()
-        store.draftURL = "https://"
-        await store.saveAndTest()
+        let store = ConnectionStore(profileStorage: .init(read: { nil }, write: { _ in }, delete: {}))
+        do {
+            _ = try await store.recordSnapshot { throw DelugeError.unreachable }
+        } catch {
+            XCTAssertEqual(error as? DelugeError, .unreachable)
+        }
         let status = store.status.title
         let result = store.result
         XCTAssertNotNil(result)
@@ -127,9 +130,12 @@ final class TorrentQueueTests: XCTestCase {
 
     @MainActor
     func testStoreDiscardsSuccessfulReadAfterCancellation() async {
-        let store = ConnectionStore()
-        store.draftURL = "https://"
-        await store.saveAndTest()
+        let store = ConnectionStore(profileStorage: .init(read: { nil }, write: { _ in }, delete: {}))
+        do {
+            _ = try await store.recordSnapshot { throw DelugeError.unreachable }
+        } catch {
+            XCTAssertEqual(error as? DelugeError, .unreachable)
+        }
         let status = store.status.title
         let result = store.result
         XCTAssertNotNil(result)
