@@ -8,7 +8,7 @@ The revised 1A summary is ready for review. The fixed top-trailing circle pencil
 
 | Option | Treatment | Tradeoff |
 | --- | --- | --- |
-| **1A Compact footer** | The downloaded amount and percentage share a single line. Three icon metrics align together on the right. Pause or Resume and Remove are matching stacked full-width buttons. | At larger text sizes or narrow widths, the metrics move below the amount as a single row. The buttons add height. |
+| **1A Compact footer** | The downloaded amount and percentage share a single line. Three icon metrics align together on the right. Pause or Resume and Remove are matching buttons side by side at standard text. | At larger text sizes or narrow widths, the metrics move below the amount as a single row. The buttons stack full width at accessibility text sizes. |
 | **1B Vertical figures** | A three-row metric group stays to the right of size. Pause or Resume gets a full-width button with Remove below it. | Clear reading order and easier wrapping in a taller island. |
 | **1C Actions near the state** | Put Pause or Resume and Remove directly under the state, with size and the right-aligned figures below the progress bar. | Brings actions higher and separates the progress bar from its percentage. |
 
@@ -30,7 +30,7 @@ All three offer the pencil for short, long, and friendly titles and open the exi
 
 ![Revised 1A and the approved circle pencil, shown at standard text and at 320 pt with accessibility text in light and dark appearances.](mockups/revised-1a.png)
 
-The downloaded amount and completion percentage appear once as `6.40 GiB (65.3%)`. At accessibility text sizes, the amount stays on one line, with download, upload, and ETA in three right-aligned cells on the next row. A reading can wrap within its cell when space is tight. Pause or Resume and Remove share the same width, shape, filled style, and minimum 44 × 44 pt target. Remove uses the destructive red palette. [Open the revised 1A preview](visual-options.html#review-1a)
+The downloaded amount and completion percentage appear once as `6.40 GiB (65.3%)`. At accessibility text sizes, the amount stays on one line, with download, upload, and ETA in three right-aligned cells on the next row. A reading can wrap within its cell when space is tight. Pause or Resume and Remove share the same width, shape, filled style, and minimum 44 × 44 pt target. At standard text size, the buttons sit side by side when they fit. At accessibility text sizes, each fills its own row. Remove uses the destructive red palette. [Open the revised 1A preview](visual-options.html#review-1a)
 
 ## 3. Server pane and header
 

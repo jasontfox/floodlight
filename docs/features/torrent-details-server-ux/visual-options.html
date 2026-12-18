@@ -325,6 +325,7 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
 }
 .summary-a .summary-actions {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
   gap: 8px;
   border-top: 1px solid color-mix(in srgb, var(--summary-muted) 27%, transparent);
   padding-top: 8px;
@@ -447,6 +448,10 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
 .summary-large .summary-remove,
 .device.large .summary-remove {
   justify-self: end;
+}
+.summary-large.summary-a .summary-actions,
+.device.large .summary-a .summary-actions {
+  grid-template-columns: minmax(0, 1fr);
 }
 .summary-large.summary-a .summary-remove,
 .device.large .summary-a .summary-remove {
@@ -910,7 +915,7 @@ dialog button { padding:9px 14px; background:var(--control); color:var(--ink); b
     <a href="#review-1a">Revised 1A</a><a href="#summary">Summary and actions</a><a href="#name">Title and pencil</a><a href="#server">Server pane</a><a href="#compose">Compose Torrent Details</a>
   </nav>
   <section class="gallery-section" id="review-1a" aria-labelledby="review-1a-heading">
-    <div class="section-title"><div><h2 id="review-1a-heading">Revised 1A · Transfer summary</h2><p class="section-intro">The downloaded amount and percentage share one line. Pause or Resume and Remove are full-width buttons. The approved top-trailing circle pencil is shown in context.</p></div></div>
+    <div class="section-title"><div><h2 id="review-1a-heading">Revised 1A · Transfer summary</h2><p class="section-intro">The downloaded amount and percentage share one line. Matching buttons sit side by side at standard text and stack full width at accessibility text sizes. The approved top-trailing circle pencil is shown in context.</p></div></div>
     <div class="review-grid" id="review-1a-examples"></div>
   </section>
   <div class="settings" aria-label="Shared preview controls">
@@ -1016,7 +1021,7 @@ function escapeHTML(value) { return String(value).replace(/[&<>"']/g, char => ({
     {
       id: '1A',
       name: 'Compact footer',
-      tradeoff: 'The three readings stay in one right-aligned row and move below the downloaded amount at larger text sizes or narrow widths. Two matching full-width controls add height.',
+      tradeoff: 'The three readings stay in one right-aligned row and move below the downloaded amount at larger text sizes or narrow widths. The matching buttons stack full width at larger text sizes.',
       notes: `${feedbackNote} ${confirmation}`,
       render: (settings) => render('a', settings)
     },
