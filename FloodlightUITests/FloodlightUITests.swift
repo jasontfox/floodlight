@@ -166,6 +166,41 @@ final class FloodlightUITests: XCTestCase {
     }
 
     @MainActor
+    func testServerTransitionsReturnToTopAtMaximumDynamicType() {
+        continueAfterFailure = false
+        let app = launchServerFixture(
+            "--server-ui-saved", failFirstRead: true,
+            additionalArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        )
+        app.tabBars.buttons["Server"].tap()
+
+        let title = app.staticTexts["server-title"]
+        let scrollView = app.scrollViews.firstMatch
+        let top = title.frame.minY
+        let retry = app.buttons["server-retry"]
+        XCTAssertFalse(retry.isHittable)
+        reveal(retry, in: app)
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["server-profile-name"].isHittable)
+        XCTAssertEqual(title.frame.minY, top, accuracy: 2)
+
+        let edit = app.buttons["server-edit"]
+        XCTAssertFalse(edit.isHittable)
+        reveal(edit, in: app)
+        edit.tap()
+        XCTAssertEqual(title.label, "Edit Server")
+        XCTAssertEqual(title.frame.minY, top, accuracy: 2)
+        XCTAssertTrue(app.textFields["server-url"].isHittable)
+
+        let cancel = app.buttons["server-cancel"]
+        reveal(cancel, in: app)
+        cancel.tap()
+        XCTAssertEqual(title.label, "Server")
+        XCTAssertEqual(title.frame.minY, top, accuracy: 2)
+        XCTAssertTrue(scrollView.frame.intersects(app.staticTexts["server-profile-name"].frame))
+    }
+
+    @MainActor
     func testRetryReadsSavedProfile() {
         checkRetry(seed: "--server-ui-saved", expectedButton: "server-edit")
     }
@@ -239,9 +274,11 @@ final class FloodlightUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchServerFixture(_ seed: String, failFirstRead: Bool = false) -> XCUIApplication {
+    private func launchServerFixture(
+        _ seed: String, failFirstRead: Bool = false, additionalArguments: [String] = []
+    ) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [seed]
+        app.launchArguments = [seed] + additionalArguments
         if failFirstRead { app.launchArguments.append("--server-ui-fail-first-read") }
         app.launch()
         return app
