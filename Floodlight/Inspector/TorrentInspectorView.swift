@@ -245,7 +245,7 @@ struct TorrentInspectorView: View {
                     .foregroundStyle(palette.accent)
                     .frame(width: 30, height: 30)
                     .background(palette.selectedControl, in: .circle)
-                    .frame(width: 44, height: 44, alignment: .top)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
