@@ -276,6 +276,14 @@ with (work / "upload.plist").open("wb") as options:
 PY
 
     echo "Verified $bundle_id $version ($build) for internal TestFlight."
+    [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ && "$build" =~ ^[0-9]+$ ]] ||
+        fail "Expected a numeric marketing version and build number."
+    local has_notes=false
+    if [[ -f "release-notes/$version.md" ]]; then
+        has_notes=true
+    fi
+    printf 'marketing_version=%s\nbuild_number=%s\nhas_notes=%s\n' \
+        "$version" "$build" "$has_notes" >> "${GITHUB_OUTPUT:?}"
 }
 
 upload() {
