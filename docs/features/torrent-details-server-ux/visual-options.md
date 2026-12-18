@@ -48,4 +48,4 @@ The proposed name-only edit saves locally, even offline, while retaining the sav
 
 ## Approval
 
-**Suggested pairing** · **1A + 2A + 3A**. It uses a compact summary with a clear separation between actions, a consistent pencil location, and a read-only card that gives the endpoint a full-width row. Jason can choose another combination or request changes. Record the selections and finish the design review before preparing the corresponding build plans.
+**Suggested pairing** · **1A + 2A + 3A**. It uses a compact summary with a clear separation between actions, a consistent pencil location, and a read-only card that gives the endpoint a full-width row. Jason can choose another combination or request changes. If a combination materially changes the layout, show the revised mockup and obtain approval for that version. Record the final selections and finish the design review before preparing the corresponding build plans.
