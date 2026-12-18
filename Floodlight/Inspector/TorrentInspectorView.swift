@@ -363,9 +363,9 @@ struct TorrentInspectorView: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
         .scrollPosition($sectionPosition)
         .onAppear {
             if selectedCategory == .overview {
