@@ -3,8 +3,10 @@ import UIKit
 
 struct ServerView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var focusedField: Field?
     @State private var editor: Editor?
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @Bindable var connection: ConnectionStore
 
     private enum Field {
@@ -59,37 +61,55 @@ struct ServerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
+        .scrollPosition($scrollPosition)
+        .onChange(of: editor) {
+            scrollPosition.scrollTo(edge: .top)
+        }
+        .onChange(of: connection.status) { previous, current in
+            if previous == .storageUnavailable && current != .storageUnavailable {
+                scrollPosition.scrollTo(edge: .top)
+            }
+        }
     }
 
     private func profileCard(_ endpoint: DelugeEndpoint) -> some View {
         let connected = connection.status == .connected
         let failed = connection.status == .failed
+        let icon = Image(systemName: "server.rack")
+            .foregroundStyle(palette.accent)
+            .frame(width: 40, height: 40)
+            .background(palette.selectedControl, in: .rect(cornerRadius: 10))
+            .accessibilityHidden(true)
+        let name = Text(connection.savedServerName ?? endpoint.host)
+            .font(.headline)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("server-profile-name")
+        let status = Label {
+            Text(connection.status.title)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: connected ? "checkmark" : failed ? "exclamationmark.triangle" : "circle.fill")
+                .imageScale(connected || failed ? .medium : .small)
+                .accessibilityHidden(true)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(connected ? palette.connected : failed ? palette.paused : palette.secondaryText)
+        .accessibilityIdentifier("server-profile-status")
 
         return card {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "server.rack")
-                    .foregroundStyle(palette.accent)
-                    .frame(width: 40, height: 40)
-                    .background(palette.selectedControl, in: .rect(cornerRadius: 10))
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(connection.savedServerName ?? endpoint.host)
-                        .font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("server-profile-name")
-
-                    Label {
-                        Text(connection.status.title)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: connected ? "checkmark" : failed ? "exclamationmark.triangle" : "circle.fill")
-                            .imageScale(connected || failed ? .medium : .small)
-                            .accessibilityHidden(true)
+            if dynamicTypeSize.isAccessibilitySize {
+                HStack(alignment: .top, spacing: 12) {
+                    icon
+                    name
+                }
+                status
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    icon
+                    VStack(alignment: .leading, spacing: 4) {
+                        name
+                        status
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(connected ? palette.connected : failed ? palette.paused : palette.secondaryText)
-                    .accessibilityIdentifier("server-profile-status")
                 }
             }
 
