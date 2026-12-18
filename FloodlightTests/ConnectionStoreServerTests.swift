@@ -4,6 +4,7 @@ import XCTest
 
 @MainActor
 final class ConnectionStoreServerTests: XCTestCase {
+    @MainActor
     private final class Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var profile: SavedConnection?

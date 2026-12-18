@@ -39,7 +39,7 @@ final class ConnectionStore {
         let write: (SavedConnection) throws -> Void
         let delete: () throws -> Void
 
-        static let keychain = Self(
+        @MainActor static let keychain = Self(
             read: SavedConnection.read,
             write: { try $0.write() },
             delete: SavedConnection.delete
