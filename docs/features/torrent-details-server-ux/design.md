@@ -1,5 +1,7 @@
 # Torrent Details design
 
+Transfer figures and actions currently occupy separate rows, and a long title can add a second control row. Group the figures with progress, bring the actions into the summary, and give the name sheet a predictable entry beside the title. [Theme plan](../../themes/ux-improvements.md)
+
 The approved header combines the revised 1A Compact footer with 2A’s fixed top-trailing pencil position and 2B’s cool filled circle. It applies to both tabbed and continuous Torrent Details. The Server pane is a separate increment. [Approved combined mockup](mockups/revised-1a.png) · [Visual options](visual-options.md) · [Floodlight design reference](../../../DESIGN.md)
 
 ## Transfer summary and actions
