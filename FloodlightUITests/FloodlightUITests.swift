@@ -4,10 +4,10 @@ final class FloodlightUITests: XCTestCase {
     @MainActor
     func testTorrentsOpensServerAndAllTabsAreReachable() {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchServerFixture("--server-ui-empty")
 
         XCTAssertTrue(app.staticTexts["torrents-title"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["brand-wordmark"].value as? String, "No server")
         XCTAssertTrue(app.staticTexts["No server configured"].exists)
         let shortcut = app.buttons["server-status-shortcut"]
         reveal(shortcut, in: app)
@@ -36,9 +36,9 @@ final class FloodlightUITests: XCTestCase {
     @MainActor
     func testHTTPConfirmationCanBeCancelled() {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchServerFixture("--server-ui-empty")
         app.tabBars.buttons["Server"].tap()
+        app.buttons["server-add"].tap()
 
         let url = app.textFields["server-url"]
         reveal(url, in: app)
@@ -61,6 +61,139 @@ final class FloodlightUITests: XCTestCase {
         XCTAssertFalse(cancel.exists)
         XCTAssertEqual(url.value as? String, "http://example.local:8112/deluge")
         XCTAssertFalse(app.buttons["server-forget"].exists)
+        XCTAssertEqual(app.staticTexts["server-title"].label, "Add Server")
+        XCTAssertEqual(app.staticTexts["server-result"].label, "Unencrypted connection canceled.")
+
+        let cancelEditor = app.buttons["server-cancel"]
+        reveal(cancelEditor, in: app)
+        cancelEditor.tap()
+        XCTAssertTrue(app.buttons["server-add"].exists)
+        XCTAssertFalse(url.exists)
+    }
+
+    @MainActor
+    func testEmptyServerCanOpenAndCancelAdd() {
+        continueAfterFailure = false
+        let app = launchServerFixture("--server-ui-empty")
+        app.tabBars.buttons["Server"].tap()
+
+        let add = app.buttons["server-add"]
+        XCTAssertEqual(app.staticTexts["server-title"].label, "Server")
+        XCTAssertGreaterThanOrEqual(add.frame.height, 44)
+        XCTAssertFalse(app.textFields["server-url"].exists)
+
+        add.tap()
+        XCTAssertEqual(app.staticTexts["server-title"].label, "Add Server")
+        XCTAssertTrue(app.textFields["server-url"].exists)
+        XCTAssertTrue(app.textFields["server-name"].exists)
+        XCTAssertFalse(app.buttons["server-forget"].exists)
+        let cancel = app.buttons["server-cancel"]
+        reveal(cancel, in: app)
+        cancel.tap()
+        XCTAssertTrue(add.exists)
+        XCTAssertFalse(app.textFields["server-url"].exists)
+    }
+
+    @MainActor
+    func testSavedServerOpensReadOnlyAndCancelRestoresCommittedDraft() {
+        continueAfterFailure = false
+        let app = launchServerFixture("--server-ui-saved")
+        app.tabBars.buttons["Server"].tap()
+
+        let url = app.textFields["server-url"]
+        let name = app.textFields["server-name"]
+        let password = app.secureTextFields["server-password"]
+        let edit = app.buttons["server-edit"]
+        let savedURL = "https://studio.example.test:8112/deluge"
+        let header = app.descendants(matching: .any)["brand-server-status"]
+
+        XCTAssertTrue(app.descendants(matching: .any)["server-card"].exists)
+        XCTAssertEqual(app.staticTexts["server-profile-name"].label, "Studio Deluge")
+        XCTAssertEqual(app.staticTexts["server-profile-url"].label, savedURL)
+        XCTAssertEqual(header.label, "Studio Deluge")
+        XCTAssertTrue(["Connection saved", "Connection needs attention"].contains(header.value as? String ?? ""))
+        XCTAssertFalse(url.exists)
+        XCTAssertFalse(password.exists)
+        XCTAssertGreaterThanOrEqual(edit.frame.height, 44)
+        XCTAssertEqual(edit.frame.width, app.scrollViews.firstMatch.frame.width - 64, accuracy: 2)
+
+        edit.tap()
+        XCTAssertEqual(app.staticTexts["server-title"].label, "Edit Server")
+        XCTAssertEqual(url.value as? String, savedURL)
+        XCTAssertEqual(name.value as? String, "Studio Deluge")
+        XCTAssertEqual(password.value as? String, "Deluge Web password")
+        XCTAssertTrue(app.staticTexts["Leave blank to keep the saved password."].exists)
+        XCTAssertEqual(app.buttons["server-forget"].label, "Forget Server")
+
+        password.tap()
+        password.typeText("unsaved")
+        let cancel = app.buttons["server-cancel"]
+        reveal(cancel, in: app)
+        cancel.tap()
+
+        XCTAssertTrue(edit.exists)
+        XCTAssertEqual(app.staticTexts["server-profile-url"].label, savedURL)
+        edit.tap()
+        XCTAssertEqual(password.value as? String, "Deluge Web password")
+        XCTAssertEqual(name.value as? String, "Studio Deluge")
+    }
+
+    @MainActor
+    func testSaveNameUpdatesServerCardAndSharedHeader() {
+        continueAfterFailure = false
+        let app = launchServerFixture("--server-ui-saved")
+        app.tabBars.buttons["Server"].tap()
+        app.buttons["server-edit"].tap()
+
+        let name = app.textFields["server-name"]
+        reveal(name, in: app)
+        name.tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Studio Deluge".count))
+        name.typeText("Home Media")
+
+        let header = app.descendants(matching: .any)["brand-server-status"]
+        XCTAssertEqual(header.label, "Studio Deluge")
+        let save = app.buttons["server-save-name"]
+        reveal(save, in: app)
+        save.tap()
+
+        let cardName = app.staticTexts["server-profile-name"]
+        XCTAssertTrue(cardName.waitForExistence(timeout: 5))
+        XCTAssertEqual(cardName.label, "Home Media")
+        XCTAssertEqual(header.label, "Home Media")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertEqual(header.label, "Home Media")
+    }
+
+    @MainActor
+    func testRetryReadsSavedProfile() {
+        checkRetry(seed: "--server-ui-saved", expectedButton: "server-edit")
+    }
+
+    @MainActor
+    func testRetryWithMissingProfileOpensEmptyState() {
+        checkRetry(seed: "--server-ui-empty", expectedButton: "server-add")
+    }
+
+    @MainActor
+    private func checkRetry(seed: String, expectedButton: String) {
+        continueAfterFailure = false
+        let app = launchServerFixture(seed, failFirstRead: true)
+        app.tabBars.buttons["Server"].tap()
+        let retry = app.buttons["server-retry"]
+        let header = app.descendants(matching: .any)["brand-server-status"]
+
+        XCTAssertEqual(header.value as? String, "Saved connection unavailable")
+        XCTAssertTrue(app.staticTexts["Saved connection unavailable"].exists)
+        XCTAssertTrue(app.staticTexts["server-result"].label.contains("Keychain"))
+        XCTAssertFalse(app.buttons["server-edit"].exists)
+        XCTAssertFalse(app.buttons["server-add"].exists)
+        XCTAssertFalse(app.buttons["server-forget"].exists)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        retry.tap()
+
+        XCTAssertTrue(app.buttons[expectedButton].waitForExistence(timeout: 5))
+        XCTAssertFalse(retry.exists)
     }
 
     @MainActor
@@ -103,6 +236,15 @@ final class FloodlightUITests: XCTestCase {
         reveal(dark, in: app)
         XCTAssertTrue(dark.isSelected)
         XCTAssertFalse(system.isSelected)
+    }
+
+    @MainActor
+    private func launchServerFixture(_ seed: String, failFirstRead: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [seed]
+        if failFirstRead { app.launchArguments.append("--server-ui-fail-first-read") }
+        app.launch()
+        return app
     }
 
     @MainActor
