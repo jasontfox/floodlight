@@ -51,6 +51,7 @@ struct ServerView: View {
                         actionLabel { Label("Add Server", systemImage: "plus") }
                     }
                     .buttonStyle(.plain)
+                    .disabled(connection.isWorking)
                     .accessibilityIdentifier("server-add")
                 }
             }
@@ -114,6 +115,7 @@ struct ServerView: View {
                 actionLabel(primary: false) { Label("Edit", systemImage: "pencil") }
             }
             .buttonStyle(.plain)
+            .disabled(connection.isWorking)
             .accessibilityIdentifier("server-edit")
         }
         .accessibilityElement(children: .contain)
@@ -255,6 +257,7 @@ struct ServerView: View {
     }
 
     private func openEditor(_ mode: Editor) {
+        guard !connection.isWorking else { return }
         connection.prepareServerDraft()
         editor = mode
     }
