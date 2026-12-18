@@ -21,4 +21,6 @@ Use the [design reference](DESIGN.md) when a feature adds or changes a screen.
 
 ## Test server
 
+Run automated iOS tests on simulators. Deliver builds for physical iPhone validation through internal TestFlight and record the delivered version and build.
+
 Run integration tests against a dedicated Docker container running the latest stable Deluge. Give it its own configuration, credentials, and download directory. Use the test-only Unraid instance for this project and record the Deluge version when reporting results. Keep server addresses, passwords, and session cookies out of Git.

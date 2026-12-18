@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 
 TEST_JOB = "iOS simulator tests"
 UPLOAD_JOB = "Upload internal TestFlight build"
+NOTES_JOB = "Publish TestFlight notes"
 UPLOAD_STEP = "Upload to App Store Connect"
 
 
@@ -34,7 +35,7 @@ def check_attempt(run_id, head_sha, attempt):
     for job in jobs:
         name = job["name"]
         if (
-            name not in (TEST_JOB, UPLOAD_JOB)
+            name not in (TEST_JOB, UPLOAD_JOB, NOTES_JOB)
             or name in names
             or job["run_id"] != run_id
             or job["head_sha"] != head_sha
@@ -46,8 +47,8 @@ def check_attempt(run_id, head_sha, attempt):
         if name == UPLOAD_JOB:
             upload = job
 
-    # A partial rerun can omit jobs. A complete list containing only the test
-    # job means this attempt never ran the upload job.
+    # A partial rerun can omit jobs. Only attempts containing the upload job
+    # could have run the upload step.
     if upload is None:
         return
 
