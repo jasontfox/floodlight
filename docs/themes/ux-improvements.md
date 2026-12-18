@@ -4,8 +4,9 @@ Make Torrent Details easier to scan and act on, and make the Server pane useful 
 
 ## Design and approval
 
-The [visual options](../features/torrent-details-server-ux/visual-options.md) cover all three tracks. The revised 1A summary is [ready for visual approval](../features/torrent-details-server-ux/visual-options.md#revised-1a--transfer-summary). The Torrent Details build depends on that approval.
+The [visual options](../features/torrent-details-server-ux/visual-options.md) cover all three tracks. The [selected Torrent Details design](../features/torrent-details-server-ux/design.md) combines tracks 1 and 2.
 
+- **Track 1 approved**. Use the revised 1A Compact footer.
 - **Track 2 approved**. Use 2A’s fixed top-trailing position with 2B’s cool filled circle pencil.
 - **Track 3 approved**. Use 3A Profile Card as shown.
 
@@ -33,7 +34,7 @@ Review tracks 1 and 2 together in the full Torrent Details header before asking 
 
 ## 4. Build the approved Torrent Details changes
 
-Depends on approval of tracks 1 and 2. Implement the two treatments together so the title measurement and summary layout can be checked as one header. Reuse the current transfer and removal controls and the existing Full Name sheet. Verify both inspector layouts with long and short names, standard and accessibility text sizes, and light and dark appearances. Exercise pause, resume, and remove with cancel, pending, and error cases. Verify that the full original name is still viewable and copyable.
+Tracks 1 and 2 are approved. Implement the two treatments together so the title measurement and summary layout can be checked as one header. Reuse the current transfer and removal controls and the existing Full Name sheet. Verify both inspector layouts with long and short names, standard and accessibility text sizes, and light and dark appearances. Exercise pause, resume, and remove with cancel, pending, and error cases. Verify that the full original name is still viewable and copyable.
 
 ## 5. Build the approved Server changes
 

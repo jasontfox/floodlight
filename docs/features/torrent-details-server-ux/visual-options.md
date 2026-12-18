@@ -1,6 +1,6 @@
 # Torrent Details and Server visual options
 
-The revised 1A summary is ready for review. The fixed top-trailing circle pencil and 3A Profile Card are approved. These options use the current palette, wordmark and typography with synthetic data. The [interactive preview](visual-options.html) switches appearance, width, text size and sample states. **Compose Torrent Details** pairs any summary and pencil so you can review them together with a long title. The browser layouts illustrate the design. SwiftUI line breaks and VoiceOver behavior are post-approval checks. [All options in dark mode with large text](mockups/dark-narrow-accessibility.png) · [Floodlight design reference](../../../DESIGN.md) · [Theme plan](../../themes/ux-improvements.md)
+The revised 1A summary, fixed top-trailing circle pencil, and 3A Profile Card are approved. These options use the current palette, wordmark and typography with synthetic data. The [interactive preview](visual-options.html) switches appearance, width, text size and sample states. **Compose Torrent Details** pairs any summary and pencil so you can review them together with a long title. The browser layouts illustrate the design. SwiftUI line breaks and VoiceOver behavior are post-approval checks. [All options in dark mode with large text](mockups/dark-narrow-accessibility.png) · [Floodlight design reference](../../../DESIGN.md) · [Theme plan](../../themes/ux-improvements.md)
 
 ## 1. Torrent Details summary and actions
 
@@ -50,6 +50,6 @@ The proposed name-only edit saves locally, even offline, while retaining the sav
 
 ## Approval
 
-**Pending** · Revised 1A Compact footer. Review it in the combined header before starting Torrent Details implementation.
+**Torrent Details approved** · Revised 1A Compact footer and fixed top-trailing pencil using 2A’s position and 2B’s cool filled circle. See the [selected design](design.md).
 
-**Approved** · Fixed top-trailing pencil using 2A’s position and 2B’s cool filled circle. 3A Profile Card as shown.
+**Server approved** · 3A Profile Card as shown.
