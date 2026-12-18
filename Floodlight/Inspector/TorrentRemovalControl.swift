@@ -18,7 +18,7 @@ struct TorrentRemovalControl: View {
         if actions.isRemoving(id: id) {
             ProgressView()
                 .tint(palette.accent)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 .accessibilityLabel("Checking removal for \(name)")
                 .accessibilityIdentifier("inspector-remove-progress")
         } else if actions.requiresRemovalRefresh(for: id) {
@@ -27,11 +27,12 @@ struct TorrentRemovalControl: View {
             }
             .accessibilityLabel("Refresh removal for \(name)")
         } else {
-            button("Remove Torrent", icon: "trash", identifier: "inspector-remove") {
+            button("Remove", icon: "trash", identifier: "inspector-remove", role: .destructive) {
                 guard actions.matchesCurrentScope(scope), !actions.isRunning,
                       !actions.requiresStorageRefresh(for: id) else { return }
                 confirm(Confirmation(id: id, name: name, scope: scope))
             }
+            .accessibilityLabel("Remove Torrent")
             .disabled(actions.requiresStorageRefresh(for: id))
         }
     }
@@ -61,17 +62,19 @@ struct TorrentRemovalControl: View {
         _ title: LocalizedStringKey,
         icon: String,
         identifier: String,
+        role: ButtonRole? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(palette.selectedControl, in: .rect(cornerRadius: 10))
-                .contentShape(.rect(cornerRadius: 10))
+        let isDestructive = role == .destructive
+        let destructiveFill = Color(red: 1, green: 0.67, blue: 0.69)
+        let destructiveText = Color(red: 0.26, green: 0.09, blue: 0.12)
+        return Button(role: role, action: action) {
+            TorrentInspectorActionLabel(
+                title: title,
+                icon: icon,
+                foreground: isDestructive ? destructiveText : palette.accent,
+                fill: isDestructive ? destructiveFill : palette.selectedControl
+            )
         }
         .buttonStyle(.plain)
         .disabled(actions.isRunning || !actions.matchesCurrentScope(scope))

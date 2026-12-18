@@ -1,62 +1,64 @@
 import SwiftUI
 
-struct TorrentInspectorSummary: View {
+struct TorrentInspectorSummary<Footer: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     let model: TorrentInspectorModel
     let palette: BrandPalette
+    let footer: Footer
+
+    init(model: TorrentInspectorModel, palette: BrandPalette, @ViewBuilder footer: () -> Footer) {
+        self.model = model
+        self.palette = palette
+        self.footer = footer()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    state.fixedSize()
-                    Spacer(minLength: 0)
-                    progress.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    state
-                    progress
-                }
-            }
+        let summary = model.summary
+        let amount = model.rows(.overview).first { $0.id == "total_done" }?.value
+        let completion = InspectorCompletion(
+            amount: amount == InspectorFormat.unavailable ? nil : amount,
+            progress: model.progress
+        )
 
-            if let fraction = model.progress.map({ $0 / 100 }), (0...1).contains(fraction) {
+        VStack(alignment: .leading, spacing: 10) {
+            state
+
+            if let fraction = completion.fraction {
                 GeometryReader { geometry in
                     Capsule()
                         .fill(palette.action)
                         .frame(width: geometry.size.width * fraction)
                 }
                 .frame(height: 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.summaryLabel.opacity(0.26), in: .capsule)
                 .accessibilityHidden(true)
             }
 
-            let transfer = model.rows(.overview)
-            if let present = transfer.first(where: { $0.id == "total_done" })?.value,
-               let wanted = transfer.first(where: { $0.id == "total_wanted" })?.value,
-               present != InspectorFormat.unavailable, wanted != InspectorFormat.unavailable {
-                Text("\(present) of \(wanted)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(palette.summaryLabel)
-            }
+            if typeSize.isAccessibilitySize {
+                stackedReadings(completion, fields: summary)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        completionReading(completion)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        metrics(summary)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 14) {
-                    figures
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 8) {
-                    figures
+                    stackedReadings(completion, fields: summary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let message = model.summary.first(where: { $0.id == "message" })?.value,
-               message != InspectorFormat.unavailable, !message.isEmpty {
+            if let message = InspectorFormat.summaryMessage(summary.first { $0.id == "message" }?.value) {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(palette.summaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            footer
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,33 +68,64 @@ struct TorrentInspectorSummary: View {
     }
 
     private var state: some View {
-        Text(model.state)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(palette.summaryText)
-            .accessibilityIdentifier("inspector-state")
+        HStack(spacing: 6) {
+            Circle()
+                .fill(model.state == "Paused" ? BrandPalette(scheme: .dark).paused : palette.action)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(model.state)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.summaryText)
+        }
+        .accessibilityIdentifier("inspector-state")
     }
 
-    private var progress: some View {
-        Text(InspectorFormat.percent(model.progress))
-            .font(.subheadline.weight(.semibold).monospacedDigit())
+    private func completionReading(_ completion: InspectorCompletion) -> some View {
+        Text(completion.text)
+            .font((typeSize.isAccessibilitySize ? Font.subheadline : .caption).weight(.semibold).monospacedDigit())
             .foregroundStyle(palette.summaryText)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel("Progress")
-            .accessibilityValue(InspectorFormat.percent(model.progress))
+            .accessibilityValue(completion.accessibilityValue)
             .accessibilityIdentifier("inspector-progress")
     }
 
-    @ViewBuilder
-    private var figures: some View {
-        ForEach(model.summary.filter { ["download_payload_rate", "upload_payload_rate", "eta"].contains($0.id) }) { field in
-            VStack(alignment: .leading, spacing: 3) {
-                Text(field.label)
-                    .font(.caption)
-                    .foregroundStyle(palette.summaryLabel)
-                Text(field.value)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(palette.summaryText)
-            }
-            .accessibilityElement(children: .combine)
+    private func stackedReadings(_ completion: InspectorCompletion, fields: [InspectorField]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            completionReading(completion)
+            metrics(fields)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    private func metrics(_ fields: [InspectorField]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            metric("Download speed", icon: "arrow.down", field: fields.first { $0.id == "download_payload_rate" })
+            metric("Upload speed", icon: "arrow.up", field: fields.first { $0.id == "upload_payload_rate" })
+            metric("Estimated time remaining", icon: "clock", field: fields.first { $0.id == "eta" })
+        }
+    }
+
+    private func metric(_ title: LocalizedStringKey, icon: String, field: InspectorField?) -> some View {
+        let reading = field?.value ?? InspectorFormat.unavailable
+        let hiddenReading = reading == InspectorFormat.unavailable || reading == "No estimate"
+        return HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Image(systemName: icon)
+                .foregroundStyle(palette.summaryLabel)
+            Text(hiddenReading ? InspectorFormat.unavailableReading : reading)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption)
+        .foregroundStyle(palette.summaryText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(field?.spokenValue ?? InspectorFormat.unavailable)
+    }
+}
+
+extension TorrentInspectorSummary where Footer == EmptyView {
+    init(model: TorrentInspectorModel, palette: BrandPalette) {
+        self.init(model: model, palette: palette) { EmptyView() }
     }
 }
