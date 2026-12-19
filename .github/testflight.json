@@ -16,5 +16,5 @@
   "simulator_name": "iPhone 17e",
   "simulator_type": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
   "build_number_offset": 1000,
-  "expected_non_exempt_encryption": null
+  "expected_non_exempt_encryption": false
 }
