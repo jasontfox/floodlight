@@ -1,5 +1,7 @@
 # Workflow decision visibility
 
+**Complete in Floodlight 0.12.7 (1046).**
+
 Make it possible to open a Floodlight GitHub Actions run and see what it decided, what values drove those decisions, and why a job ran or skipped. Cover ordinary PRs, evidence reuse, fresh tests, rejected release requests, and successful TestFlight delivery.
 
 ## What GitHub shows today
@@ -26,7 +28,7 @@ Have signing and notes append their actual outcomes if their jobs run. Keep the 
 2. Add the release preflight and archive/notes outcomes. Verify ordinary PRs explain the skipped upload and a rejected dispatch explains the reason before signing could start.
 3. Test the reader path from a PR to the run’s Summary. Keep the condition logs documented as the fallback for inspecting evaluations down to individual steps.
 
-## Progress
+## Release evidence
 
 - The simulator summary shipped in Floodlight 0.12.6 (1042). The fresh PR and reused dry run both emitted the expected report, and the signed release reused the same hosted evidence. [PR #66](https://github.com/jasontfox/floodlight/pull/66) · [Fresh report](https://github.com/jasontfox/floodlight/actions/runs/50447062685/job/155660330987) · [Reused report](https://github.com/jasontfox/floodlight/actions/runs/50448516418/job/155661213557) · [TestFlight release](https://github.com/jasontfox/floodlight/releases/tag/v0.12.6)
-- The next increment covers TestFlight decisions and the reader-path check. [Design](../features/workflow-visibility-testflight/design.md)
+- Floodlight 0.12.7 added the TestFlight decision, archive, upload, and What to Test summaries. The release verified the PR check link, the dry-run and release rejection reports, and internal TestFlight delivery. The report text was verified in job logs and rendered through GitHub’s Markdown API. Direct inspection of the signed-in Summary page remains unverified. [Release verification](https://github.com/jasontfox/floodlight/releases/tag/v0.12.7) · [Reader guide](../features/ci-main-trunk/operations.md#read-workflow-decisions)
