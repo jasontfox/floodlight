@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       authorized: ${{ steps.intent.outputs.authorized }}
+      intent_result: ${{ steps.intent.outcome }}
+      proof_result: ${{ steps.proof.outcome }}
       decision: ${{ steps.proof.outputs.decision }}
       source_run: ${{ steps.proof.outputs.source_run }}
       source_attempt: ${{ steps.proof.outputs.source_attempt }}
@@ -299,6 +301,121 @@ jobs:
           } | tee -a -- "$GITHUB_STEP_SUMMARY"; then
             echo '::warning::Could not write the simulator decision summary.'
           fi
+      - name: Write TestFlight decision summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          DELIVERY_EVENT: ${{ github.event_name }}
+          DELIVERY_REPOSITORY: ${{ github.repository == 'jasontfox/floodlight' }}
+          DELIVERY_REF: ${{ github.ref == 'refs/heads/main' }}
+          DELIVERY_PROTECTED: ${{ github.ref_protected }}
+          DELIVERY_OWNER: ${{ github.actor_id == '4161622' }}
+          DELIVERY_TRIGGER: ${{ github.triggering_actor == 'jasontfox' }}
+          DELIVERY_DRY_RUN: ${{ toJSON(inputs.dry_run) }}
+          DELIVERY_UPLOAD_ENABLED: >-
+            ${{ vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' && 'true' ||
+                vars.TESTFLIGHT_UPLOAD_ENABLED == 'false' && 'false' ||
+                vars.TESTFLIGHT_UPLOAD_ENABLED == '' && 'Unset' || 'Unexpected' }}
+          INTENT_RESULT: ${{ needs.evidence.outputs.intent_result }}
+          PROOF_RESULT: ${{ needs.evidence.outputs.proof_result }}
+          GATE_RESULT: ${{ steps.verify.outcome }}
+          GATE_AUTHORIZED: ${{ steps.verify.outputs.authorized }}
+        run: |
+          set -o pipefail
+          if ! python3 - <<'PY' | tee -a -- "$GITHUB_STEP_SUMMARY"; then
+          import json
+          import os
+          import re
+
+          def allowed(name, values):
+              value = os.environ.get(name, "")
+              if not value:
+                  return "Unset"
+              return value if value in values else "Unexpected"
+
+          def requested_version():
+              try:
+                  with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+                      payload = json.load(event_file)
+              except (KeyError, OSError, ValueError, RecursionError):
+                  return "Unexpected"
+              if not isinstance(payload, dict):
+                  return "Unexpected"
+              inputs = payload.get("inputs", {})
+              if not isinstance(inputs, dict):
+                  return "Unexpected"
+              value = inputs.get("version", "")
+              if value == "":
+                  return "Unset"
+              pattern = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+              if isinstance(value, str) and len(value) <= 64 and re.fullmatch(pattern, value):
+                  return value
+              return "Unexpected"
+
+          booleans = ("true", "false")
+          statuses = ("success", "failure", "skipped", "cancelled")
+          event = allowed("DELIVERY_EVENT", ("pull_request", "workflow_dispatch"))
+          repository = allowed("DELIVERY_REPOSITORY", booleans)
+          ref = allowed("DELIVERY_REF", booleans)
+          protected = allowed("DELIVERY_PROTECTED", booleans)
+          owner = allowed("DELIVERY_OWNER", booleans)
+          trigger = allowed("DELIVERY_TRIGGER", booleans)
+          dry_run = allowed("DELIVERY_DRY_RUN", booleans) if event == "workflow_dispatch" else "Unset"
+          upload_enabled = allowed("DELIVERY_UPLOAD_ENABLED", booleans + ("Unset", "Unexpected"))
+          intent = allowed("INTENT_RESULT", statuses)
+          proof = allowed("PROOF_RESULT", statuses)
+          gate = allowed("GATE_RESULT", statuses)
+          authorized = allowed("GATE_AUTHORIZED", booleans)
+
+          if event == "pull_request":
+              decision, reason = "Skipped", "Pull request runs do not deliver to TestFlight."
+          elif event != "workflow_dispatch":
+              decision, reason = "Rejected", "Expected an explicit workflow dispatch."
+          elif any(value != "true" for value in (repository, ref, protected, owner, trigger)):
+              decision = "Rejected"
+              reason = "The request did not match the protected repository, ref, and owner requirements."
+          elif intent != "success":
+              decision, reason = "Rejected", "Release intent did not verify."
+          elif proof != "success":
+              decision, reason = "Rejected", "Simulator evidence selection did not succeed."
+          elif gate != "success" or authorized != "true":
+              decision, reason = "Blocked", "Simulator coverage or gate authorization did not pass."
+          elif dry_run == "true":
+              decision, reason = "Skipped", "Dry run requested."
+          elif dry_run != "false":
+              decision, reason = "Blocked", "The dry-run value could not be verified."
+          elif upload_enabled != "true":
+              decision, reason = "Skipped", "Uploads are disabled by the repository switch."
+          else:
+              decision, reason = "Eligible at gate", "The release inputs and simulator gate passed."
+
+          scheduling = "Skipped with signing."
+          if decision == "Eligible at gate":
+              scheduling = "Follows a successful upload and the notes job guards."
+
+          print("## TestFlight decision\n\n| Field | Value |\n| --- | --- |")
+          for label, value in (
+              ("Delivery event", event),
+              ("Requested version", requested_version() if event == "workflow_dispatch" else "Unset"),
+              ("Canonical repository", repository),
+              ("Exact release ref", ref),
+              ("Ref protected", protected),
+              ("Owner actor", owner),
+              ("Owner triggering actor", trigger),
+              ("Dry run", dry_run),
+              ("Upload switch", upload_enabled),
+              ("Release intent", intent),
+              ("Evidence selection", proof),
+              ("Simulator gate", gate),
+              ("Gate authorization", authorized),
+              ("Signing decision", decision),
+              ("Signing reason", reason),
+              ("What to Test scheduling", scheduling),
+          ):
+              print(f"| {label} | {value} |")
+          PY
+            echo '::warning::Could not write the TestFlight decision summary.'
+          fi
 
   upload:
     name: Upload internal TestFlight build
@@ -342,6 +459,7 @@ jobs:
           path: trusted-policy
           persist-credentials: false
       - name: Verify TestFlight rerun eligibility
+        id: rerun_guard
         if: github.run_attempt != '1'
         working-directory: trusted-policy
         env:
@@ -359,6 +477,7 @@ jobs:
           python3 -B .github/scripts/check-testflight-intent.py --policy-commit="$policy_commit" \
             --commit="$RELEASE_COMMIT" --version="$RELEASE_VERSION"
       - name: Prepare signing assets
+        id: signing_assets
         working-directory: source
         env:
           TESTFLIGHT_CERTIFICATE_BASE64: ${{ secrets.TESTFLIGHT_CERTIFICATE_BASE64 }}
@@ -372,6 +491,7 @@ jobs:
           TESTFLIGHT_EXPECTED_VERSION: ${{ inputs.version }}
         run: bash .github/scripts/internal-testflight.sh archive
       - name: Upload to App Store Connect
+        id: upload
         working-directory: source
         env:
           APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
@@ -379,9 +499,81 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: bash .github/scripts/internal-testflight.sh upload
       - name: Remove signing and build files
+        id: cleanup
         if: always() && steps.authorization.outcome == 'success'
         working-directory: source
         run: bash .github/scripts/internal-testflight.sh cleanup
+      - name: Write TestFlight upload summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          RERUN_RESULT: ${{ steps.rerun_guard.outcome }}
+          AUTHORIZATION_RESULT: ${{ steps.authorization.outcome }}
+          SIGNING_RESULT: ${{ steps.signing_assets.outcome }}
+          ARCHIVE_RESULT: ${{ steps.archive.outcome }}
+          UPLOAD_RESULT: ${{ steps.upload.outcome }}
+          CLEANUP_RESULT: ${{ steps.cleanup.outcome }}
+          UPLOAD_JOB_RESULT: ${{ job.status }}
+          ARCHIVE_VERSION: ${{ steps.archive.outputs.marketing_version }}
+          ARCHIVE_BUILD: ${{ steps.archive.outputs.build_number }}
+          ARCHIVE_HAS_NOTES: ${{ steps.archive.outputs.has_notes }}
+          NOTES_VERSION_MATCH: ${{ steps.archive.outputs.marketing_version == inputs.version }}
+        run: |
+          export LC_ALL=C
+          summary_value() {
+            if [[ -z "$1" ]]; then
+              printf 'Unset'
+            elif [[ "$1" =~ ^($2)$ ]]; then
+              printf '%s' "$1"
+            else
+              printf 'Unexpected'
+            fi
+          }
+
+          status_pattern='success|failure|skipped|cancelled'
+          archive_result="$(summary_value "$ARCHIVE_RESULT" "$status_pattern")"
+          upload_job_result="$(summary_value "$UPLOAD_JOB_RESULT" "$status_pattern")"
+          archive_version=Unset
+          archive_build=Unset
+          notes_present=Unset
+          if [[ "$archive_result" == 'success' ]]; then
+            version_pattern='(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}'
+            if [[ ${#ARCHIVE_VERSION} -le 64 ]]; then
+              archive_version="$(summary_value "$ARCHIVE_VERSION" "$version_pattern")"
+            else
+              archive_version=Unexpected
+            fi
+            archive_build="$(summary_value "$ARCHIVE_BUILD" '[1-9][0-9]{0,19}')"
+            notes_present="$(summary_value "$ARCHIVE_HAS_NOTES" 'true|false')"
+          fi
+
+          if [[ "$upload_job_result" != 'success' ]]; then
+            scheduling='Blocked by the upload job status.'
+          elif [[ "$notes_present" != 'true' ]]; then
+            scheduling='Skipped because the archive has no verified notes.'
+          elif [[ "$NOTES_VERSION_MATCH" != 'true' ]]; then
+            scheduling='Blocked because the archive version did not match the request.'
+          else
+            scheduling='Ready for the notes job guards.'
+          fi
+
+          if ! {
+            printf '## TestFlight archive and upload\n\n| Field | Value |\n| --- | --- |\n'
+            printf '| %s | %s |\n' \
+              'Rerun guard' "$(summary_value "$RERUN_RESULT" "$status_pattern")" \
+              'Release recheck' "$(summary_value "$AUTHORIZATION_RESULT" "$status_pattern")" \
+              'Signing preparation' "$(summary_value "$SIGNING_RESULT" "$status_pattern")" \
+              'Archive verification' "$archive_result" \
+              'Verified version' "$archive_version" \
+              'Verified build' "$archive_build" \
+              'App Store Connect upload' "$(summary_value "$UPLOAD_RESULT" "$status_pattern")" \
+              'Signing cleanup' "$(summary_value "$CLEANUP_RESULT" "$status_pattern")" \
+              'Upload job status' "$upload_job_result" \
+              'Notes present' "$notes_present" \
+              'What to Test scheduling' "$scheduling"
+          } | tee -a -- "$GITHUB_STEP_SUMMARY"; then
+            echo '::warning::Could not write the TestFlight upload summary.'
+          fi
 
   notes:
     name: Publish TestFlight notes
@@ -412,6 +604,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Set and verify What to Test
+        id: publish_notes
         env:
           TESTFLIGHT_MARKETING_VERSION: ${{ needs.upload.outputs.marketing_version }}
           TESTFLIGHT_BUILD_NUMBER: ${{ needs.upload.outputs.build_number }}
@@ -419,3 +612,38 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: node .github/scripts/testflight-notes.mjs
+      - name: Write What to Test summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          NOTES_VERSION: ${{ needs.upload.outputs.marketing_version }}
+          NOTES_BUILD: ${{ needs.upload.outputs.build_number }}
+          NOTES_RESULT: ${{ steps.publish_notes.outcome }}
+        run: |
+          export LC_ALL=C
+          summary_value() {
+            if [[ -z "$1" ]]; then
+              printf 'Unset'
+            elif [[ "$1" =~ ^($2)$ ]]; then
+              printf '%s' "$1"
+            else
+              printf 'Unexpected'
+            fi
+          }
+
+          version_pattern='(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}'
+          if [[ ${#NOTES_VERSION} -le 64 ]]; then
+            notes_version="$(summary_value "$NOTES_VERSION" "$version_pattern")"
+          else
+            notes_version=Unexpected
+          fi
+
+          if ! {
+            printf '## What to Test outcome\n\n| Field | Value |\n| --- | --- |\n'
+            printf '| %s | %s |\n' \
+              'Verified version' "$notes_version" \
+              'Verified build' "$(summary_value "$NOTES_BUILD" '[1-9][0-9]{0,19}')" \
+              'Notes publication' "$(summary_value "$NOTES_RESULT" 'success|failure|skipped|cancelled')"
+          } | tee -a -- "$GITHUB_STEP_SUMMARY"; then
+            echo '::warning::Could not write the What to Test summary.'
+          fi
