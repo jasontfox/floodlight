@@ -247,6 +247,9 @@ with open(sys.argv[1]) as settings:
     print(target["buildSettings"]["MARKETING_VERSION"])
 PYTHON
     )"
+    if [[ "${TESTFLIGHT_EXPECTED_VERSION+x}" == x && "$version" != "$TESTFLIGHT_EXPECTED_VERSION" ]]; then
+        fail "The resolved app marketing version does not match the requested TestFlight version."
+    fi
     run_private archive xcodebuild "${project[@]}" -archivePath "$archive" \
         -derivedDataPath "$work_dir/DerivedData" archive \
         "CURRENT_PROJECT_VERSION=$build" "DEVELOPMENT_TEAM=$team_id" CODE_SIGN_STYLE=Manual \

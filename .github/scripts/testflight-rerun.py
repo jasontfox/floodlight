@@ -6,9 +6,12 @@ from urllib.request import Request, urlopen
 
 
 TEST_JOB = "iOS simulator tests"
+EVIDENCE_JOB = "Select simulator evidence"
+GATE_JOB = "Simulator gate"
 UPLOAD_JOB = "Upload internal TestFlight build"
 NOTES_JOB = "Publish TestFlight notes"
 UPLOAD_STEP = "Upload to App Store Connect"
+KNOWN_JOBS = {EVIDENCE_JOB, TEST_JOB, GATE_JOB, UPLOAD_JOB, NOTES_JOB}
 
 
 def github_api(path):
@@ -35,7 +38,7 @@ def check_attempt(run_id, head_sha, attempt):
     for job in jobs:
         name = job["name"]
         if (
-            name not in (TEST_JOB, UPLOAD_JOB, NOTES_JOB)
+            name not in KNOWN_JOBS
             or name in names
             or job["run_id"] != run_id
             or job["head_sha"] != head_sha
