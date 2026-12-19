@@ -113,6 +113,10 @@ jobs:
     if: needs.evidence.outputs.decision == 'fresh'
     runs-on: "xcode-27"
     timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
+    outputs:
+      checkout_tree: ${{ steps.simulator.outputs.checkout_tree }}
+      artifact_record_result: ${{ steps.evidence.outcome }}
+      artifact_upload_result: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -123,6 +127,8 @@ jobs:
           TESTFLIGHT_XCODE_BUILD: "27B52"
           TESTFLIGHT_IOS_SDK: "27.2"
         run: |
+          checkout_tree="$(git rev-parse 'HEAD^{tree}')"
+          printf 'checkout_tree=%s\n' "$checkout_tree" >> "$GITHUB_OUTPUT"
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
           if [[ -n "$TESTFLIGHT_XCODE_BUILD" ]] && ! grep -Fxq "Build version $TESTFLIGHT_XCODE_BUILD" <<< "$xcode_version"; then
@@ -153,6 +159,7 @@ jobs:
             --result "$RUNNER_TEMP/floodlight-simulator.xcresult" --simulator-id "$SIMULATOR_ID" \
             --output "$RUNNER_TEMP/simulator-evidence.json"
       - name: Upload simulator evidence
+        id: upload
         if: success() && steps.evidence.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -178,17 +185,9 @@ jobs:
           DECISION: ${{ needs.evidence.outputs.decision }}
           TEST_RESULT: ${{ needs.test.result }}
           AUTHORIZED: ${{ needs.evidence.outputs.authorized }}
-          SOURCE_RUN: ${{ needs.evidence.outputs.source_run }}
-          SOURCE_ATTEMPT: ${{ needs.evidence.outputs.source_attempt }}
-          TESTED_TREE: ${{ needs.evidence.outputs.tested_tree }}
         run: |
           case "$EVIDENCE_RESULT:$DECISION:$TEST_RESULT" in
-            success:fresh:success)
-              echo 'The fresh simulator suite passed.' >> "$GITHUB_STEP_SUMMARY"
-              ;;
-            success:reuse:skipped)
-              printf 'Reused [simulator run %s, attempt %s](https://github.com/jasontfox/floodlight/actions/runs/%s/attempts/%s), tested tree `%s`.\n' \
-                "$SOURCE_RUN" "$SOURCE_ATTEMPT" "$SOURCE_RUN" "$SOURCE_ATTEMPT" "$TESTED_TREE" >> "$GITHUB_STEP_SUMMARY"
+            success:fresh:success|success:reuse:skipped)
               ;;
             *)
               echo "::error::Unexpected simulator coverage: $EVIDENCE_RESULT/$DECISION/$TEST_RESULT"
@@ -197,6 +196,108 @@ jobs:
           esac
           if [[ "$AUTHORIZED" == 'true' ]]; then
             echo 'authorized=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write simulator decision summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_REF: ${{ github.ref }}
+          PR_BASE: ${{ github.base_ref }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          DECISION: ${{ needs.evidence.outputs.decision }}
+          TEST_RESULT: ${{ needs.test.result }}
+          COVERAGE_RESULT: ${{ steps.verify.outcome }}
+          FRESH_TREE: ${{ needs.test.outputs.checkout_tree }}
+          ARTIFACT_RECORD_RESULT: ${{ needs.test.outputs.artifact_record_result }}
+          ARTIFACT_UPLOAD_RESULT: ${{ needs.test.outputs.artifact_upload_result }}
+          REUSED_TREE: ${{ needs.evidence.outputs.tested_tree }}
+          SOURCE_RUN: ${{ needs.evidence.outputs.source_run }}
+          SOURCE_ATTEMPT: ${{ needs.evidence.outputs.source_attempt }}
+        run: |
+          export LC_ALL=C
+          summary_value() {
+            if [[ -z "$1" ]]; then
+              printf 'Unset'
+            elif [[ "$1" =~ ^($2)$ ]]; then
+              printf '%s' "$1"
+            else
+              printf 'Unexpected'
+            fi
+          }
+
+          status_pattern='success|failure|skipped|cancelled'
+          object_id_pattern='[0-9a-f]{40}'
+          positive_id_pattern='[1-9][0-9]{0,19}'
+          event="$(summary_value "$EVENT_NAME" 'pull_request|workflow_dispatch')"
+          run_ref="$(summary_value "$RUN_REF" "refs/heads/main|refs/pull/$positive_id_pattern/merge")"
+          pr_base="$(summary_value "$PR_BASE" 'main')"
+          ref_protected="$(summary_value "$REF_PROTECTED" 'true|false')"
+          candidate_sha="$(summary_value "$CANDIDATE_SHA" "$object_id_pattern")"
+          decision="$(summary_value "$DECISION" 'fresh|reuse')"
+          evidence_result="$(summary_value "$EVIDENCE_RESULT" "$status_pattern")"
+          test_result="$(summary_value "$TEST_RESULT" "$status_pattern")"
+          coverage_result="$(summary_value "$COVERAGE_RESULT" "$status_pattern")"
+
+          checkout_tree=Unset
+          reused_tree=Unset
+          reused_source=Unset
+          artifact_record_result=Unset
+          artifact_upload_result=Unset
+          case "$decision" in
+            fresh)
+              selection_reason='No prior hosted result was reused.'
+              checkout_tree="$(summary_value "$FRESH_TREE" "$object_id_pattern")"
+              artifact_record_result="$(summary_value "$ARTIFACT_RECORD_RESULT" "$status_pattern")"
+              artifact_upload_result="$(summary_value "$ARTIFACT_UPLOAD_RESULT" "$status_pattern")"
+              ;;
+            reuse)
+              selection_reason='Hosted evidence matched this tree.'
+              reused_tree="$(summary_value "$REUSED_TREE" "$object_id_pattern")"
+              source_run="$(summary_value "$SOURCE_RUN" "$positive_id_pattern")"
+              source_attempt="$(summary_value "$SOURCE_ATTEMPT" "$positive_id_pattern")"
+              case "$reused_tree:$source_run:$source_attempt" in
+                *Unexpected*) reused_source=Unexpected ;;
+                *Unset*) ;;
+                *) reused_source="[Run $source_run, attempt $source_attempt](https://github.com/jasontfox/floodlight/actions/runs/$source_run/attempts/$source_attempt)" ;;
+              esac
+              ;;
+            *)
+              selection_reason='See Select simulator evidence for the reason.'
+              ;;
+          esac
+
+          case "$coverage_result:$evidence_result:$decision:$test_result" in
+            success:*) coverage_reason='Coverage requirements met.' ;;
+            failure:failure:*) coverage_reason='Evidence selection did not succeed.' ;;
+            failure:*:fresh:failure) coverage_reason='Simulator tests did not succeed.' ;;
+            failure:*) coverage_reason='The simulator result did not meet the coverage gate.' ;;
+            *) coverage_reason='Coverage was not confirmed.' ;;
+          esac
+
+          if ! {
+            printf '## Simulator decision\n\n| Field | Value |\n| --- | --- |\n'
+            printf '| %s | %s |\n' \
+              'Event' "$event" \
+              'Run ref' "$run_ref" \
+              'PR base' "$pr_base" \
+              'Run ref protected' "$ref_protected" \
+              'Candidate commit' "$candidate_sha" \
+              'Evidence selection' "$decision" \
+              'Selection reason' "$selection_reason" \
+              'Evidence job' "$evidence_result" \
+              'Simulator job' "$test_result" \
+              'Checkout tree' "$checkout_tree" \
+              'Reused tested tree' "$reused_tree" \
+              'Reused source' "$reused_source" \
+              'Artifact recording' "$artifact_record_result" \
+              'Artifact upload' "$artifact_upload_result" \
+              'Coverage gate' "$coverage_result" \
+              'Coverage reason' "$coverage_reason"
+          } | tee -a -- "$GITHUB_STEP_SUMMARY"; then
+            echo '::warning::Could not write the simulator decision summary.'
           fi
 
   upload:
