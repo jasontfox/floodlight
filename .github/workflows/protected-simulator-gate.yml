@@ -1,0 +1,40 @@
+name: Protected simulator gate
+
+on:
+  workflow_run:
+    workflows: ["Internal TestFlight"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  status:
+    name: Publish protected simulator status
+    if: >-
+      github.repository == 'jasontfox/floodlight' &&
+      github.repository_id == '1497293456' &&
+      github.repository_owner_id == '4161622' &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.workflow_id == 458498765
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: protected-simulator-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify coverage and publish status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/publish-protected-simulator-status.py

@@ -1,6 +1,6 @@
 {
   "repository": "jasontfox/floodlight",
-  "beta_branch": "develop",
+  "beta_branch": "main",
   "environment": "testflight",
   "container": "Floodlight.xcodeproj",
   "scheme": "Floodlight",
