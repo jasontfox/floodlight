@@ -1,10 +1,19 @@
 # Torrent Detail Options
 
-Deliver one feature increment that makes per-torrent Options editable. The inspector currently has a top-level Trackers tab and a read-only Options section under More. Change the order to **Overview · Files · Peers · Options · More** in both the tab bar and the expanded accessibility layout. Move Trackers into More with its existing details, loading, and refresh behavior. [Current inspector](../../Floodlight/Inspector/TorrentInspectorView.swift) · [More sections](../../Floodlight/Inspector/TorrentInspectorSectionView.swift)
+**Visual treatment approved. Execution awaits a separate request.**
 
-## Proposed design
+## Planned increments
 
-Review the [Options mockup](../features/torrent-detail-options/options.png) before implementation. Record Jason’s approval or requested revisions on the feature branch. Use the approved design in light and dark mode and preserve readable labels and reachable controls at accessibility text sizes.
+Each increment builds on the previous one. Once execution is requested, complete the review, testing, and delivery steps below for each increment before starting the next.
+
+1. [ ] **Reorganize Torrent Details.** Use **Overview · Files · Peers · Options · More** in both the [tab bar and expanded layout](../../Floodlight/Inspector/TorrentInspectorView.swift). Move Trackers into [More](../../Floodlight/Inspector/TorrentInspectorSectionView.swift). Group all existing Options values into the five approved cards, initially read-only. Verify every value remains accessible and Trackers still loads and refreshes on expansion.
+2. [ ] **Edit speed and connection limits.** Introduce the shared draft, numeric sheet, and save bar. Verify Unlimited and Custom round-trip for each supported limit, invalid input stays local, and Discard leaves Deluge unchanged. Test conflicts and interrupted saves before reusing the draft for switches.
+3. [ ] **Edit download behavior and queue settings.** Add the two download switches and Auto-managed to the same draft. Verify a mixed switch and limit edit survives tab changes, saves only the changed fields, and never affects another torrent.
+4. [ ] **Edit seeding behavior.** Add the ratio controls and Super seeding. Keep Seed mode informational. Verify the threshold and action depend on Stop at ratio, enabling automatic removal requires confirmation, and cancelling preserves the prior draft. Test removal and readback on disposable torrents.
+
+## Approved design
+
+Jason approved the [Options mock-up](../features/torrent-detail-options/options.png) on December 19, 2026. Use the approved design in light and dark mode and preserve readable labels and reachable controls at accessibility text sizes.
 
 | Card | Controls |
 | --- | --- |
@@ -22,8 +31,8 @@ Tap a limit value to open a sheet with **Unlimited** and **Custom**. Custom acce
 - Reuse the authenticated connection and command gate. Scope the draft to the selected torrent and connection revision. On Save Changes, re-read the edited fields and any dependent values on that scope. If Deluge changed one of those values since editing began, show the conflict with the current server value and let the user review before saving again. Send only changed, supported settings for that torrent. Prevent duplicate submissions while saving.
 - Read back the settings before confirming success. If Deluge rejects an edit, applies part of it, or disconnects after submission, keep the last confirmed values visible and preserve the unresolved draft. Reconcile confirmed fields on refresh and require that refresh before offering another save after an uncertain outcome. If configuring removal causes the torrent to disappear during verification, use the same-server membership check and report the torrent’s availability separately from whether the edited settings could be verified.
 
-## Verification and delivery
+## Verification and delivery for each increment
 
-1. Commit and push the feature design and preview on the feature branch. After visual approval, resolve fresh Goldfish design review findings. Write the implementation and test plan, then resolve its independent Goldfish review findings before implementing.
-2. Verify the tab order, Trackers expansion and refresh, option controls, validation, staging and discard, removal confirmation, and navigation with a draft in iOS simulator tests. Cover large Dynamic Type and both appearances. Use disposable torrents to verify supported writes and readback, target isolation, unsupported settings, conflicts, rejection, partial success, and recovery after a lost response.
+1. Document the increment’s feature design using the approved preview and resolve fresh Goldfish design review findings. Write the implementation and test plan, then resolve its independent Goldfish review findings before implementing.
+2. For the controls delivered so far, verify the tab order, Trackers expansion and refresh, option controls, validation, staging and discard, removal confirmation, and navigation with a draft in iOS simulator tests. Cover large Dynamic Type and both appearances. Use disposable torrents to verify supported writes and readback, target isolation, unsupported settings, conflicts, rejection, partial success, and recovery after a lost response.
 3. Include the release version and What to Test in the feature PR. Require **Floodlight / protected simulator** from the GitHub Actions app on the up-to-date head before merging. Tag the verified `main` merge commit with an annotated version tag, publish the GitHub release, then run the GitHub Actions delivery dry run and dispatch live delivery for that exact commit. Verify the archive version and build number, App Store Connect acceptance, saved What to Test, and internal TestFlight availability. Deliver the build for iPhone validation through TestFlight and record tester confirmation when available. [Release operations](../features/ci-main-trunk/operations.md)
