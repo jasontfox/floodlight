@@ -92,9 +92,16 @@ def current_candidate(api, run, policy_commit):
     ):
         return None
     main = verifier.protected_main(api)
-    merge = pull["merge_commit_sha"]
-    if main["commit"]["sha"] != policy_commit or pull["base"]["sha"] != policy_commit or not verifier.git_id(merge):
+    if main["commit"]["sha"] != policy_commit or pull["base"]["sha"] != policy_commit:
         return None
+    ref = f"pull/{number}/merge"
+    record = api(f"git/ref/{ref}")
+    target = record["object"]
+    merge = target["sha"]
+    require(
+        record["ref"] == f"refs/{ref}" and target["type"] == "commit" and verifier.git_id(merge),
+        "GitHub returned an invalid pull request merge ref",
+    )
     commit = verifier.get_commit(api, merge)
     if merge == run["head_sha"] or [parent["sha"] for parent in commit["parents"]] != [policy_commit, run["head_sha"]]:
         return None
@@ -218,7 +225,10 @@ def publish(client, event, policy_commit, publisher_id, root=ROOT):
     latest = current_run(api, event)
     if latest is None or any(latest[key] != run[key] for key in RUN_KEYS):
         return
-    client.publish(run["head_sha"], state, description, publisher_id)
+    try:
+        client.publish(run["head_sha"], state, description, publisher_id)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise verifier.Rejection("GitHub did not confirm the protected simulator status write") from error
     print(f"{CONTEXT}: {description}")
     return state
 
@@ -248,8 +258,12 @@ def main():
         require(verifier.git_id(policy_commit) and local_head == policy_commit, "Protected checkout differs from event")
         state = publish(GitHub(), payload["workflow_run"], policy_commit, finder.run_id(env["GITHUB_RUN_ID"]))
         return int(state == "failure")
+    except verifier.Rejection as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except finder.LOOKUP_ERRORS:
-        print("Could not verify the current source and publish its protected simulator status", file=sys.stderr)
+        print("Could not verify the current source because required GitHub metadata was unavailable or malformed",
+              file=sys.stderr)
         return 1
 
 
