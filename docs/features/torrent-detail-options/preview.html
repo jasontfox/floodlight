@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floodlight · Options design</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e4ebf1;color:#152333;font:15px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{display:flex;gap:22px;justify-content:center;flex-wrap:wrap;padding:24px 8px}
+article{width:364px;max-width:100%}
+h2{font-size:17px;margin:0 0 14px 6px}
+section{--card:white;--line:#dde4ec;--ink:#235677;--muted:#576779;--tint:#e9eff5;background:#f7f8fa;border-radius:24px;overflow:hidden;position:relative;padding:16px;min-height:760px;box-shadow:0 5px 16px #16294010}
+.dark{background:#141921;color:#eef3fa;--card:#1c232e;--line:#323d4d;--ink:#9ad2f0;--muted:#aebacd;--tint:#2a3646}
+nav,div,footer,header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+header{font-weight:bold;font-size:17px;margin:4px 0 16px}
+nav{font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+strong{color:var(--ink);padding:14px 3px 11px;border-bottom:3px solid}
+h3{font-size:13px;color:var(--muted);margin:20px 0 7px 10px}
+aside{background:var(--card);border-radius:15px;padding:0 13px}
+div{min-height:51px;font-size:15px;padding:6px 0}
+div+div{border-top:1px solid var(--line)}
+b{color:var(--ink);font-weight:600;font-size:14px}
+small,p{color:var(--muted);font-size:13px;line-height:1.45}
+p{margin:8px 10px}
+i{display:block;background:var(--ink);width:45px;padding:3px;border-radius:24px;flex:none}
+i:after{content:'';display:block;background:white;width:21px;height:21px;border-radius:50%;margin-left:auto;box-shadow:0 1px 3px #1234}
+.dark i:after{background:#162940}
+i.off{background:#8996a6}i.off:after{margin:0;background:white}
+footer{position:absolute;bottom:0;left:0;right:0;background:var(--card);padding:14px 20px 22px;border-top:1px solid var(--line)}
+em{background:#dcea9b;color:#21190e;font-style:normal;font-weight:bold;border-radius:28px;padding:14px 24px}
+summary{background:#162940;color:white;padding:14px;border-radius:16px;display:block;font-weight:bold}
+summary div{min-height:32px;font-size:13px;color:#bacae0}
+hr{height:4px;border:0;border-radius:3px;background:linear-gradient(to right,#8bc9eb 64%,#44556b 64%);margin:4px 0}
+address{position:absolute;inset:0;background:#0b1c3055;font-style:normal;display:flex;align-items:end}
+figure{margin:0;width:100%;background:#f7f8fa;padding:20px 16px 32px;border-radius:22px 22px 0 0}
+figure div{background:#e9eff5;border-radius:12px;padding:4px;gap:0}
+span{flex:1;text-align:center;padding:10px;border-radius:9px}
+span+span{background:white;box-shadow:0 1px 4px #1232;font-weight:bold}
+figure aside div{background:white;font-size:20px;justify-content:flex-end;margin-top:15px}
+@media(max-width:350px){nav{font-size:11px;gap:3px}div,b{font-size:13px}}
+</style>
+<main>
+<article><h2>01　Options</h2><section>
+<header><b>‹ Torrents</b>Torrent Details<b>•••</b></header>
+<summary>Coastal Field Recordings
+<div>1.6 of 2.5 GiB　64% <small style="color:#bacae0">↓ 2.4 MiB/s</small></div><hr></summary>
+<nav>Overview <label>Files</label> Peers <strong>Options</strong> More</nav>
+<h3>Speed limits</h3>
+<aside><div>Download <b>Unlimited　›</b></div><div>Upload <b>512 KiB/s　›</b></div></aside>
+<h3>Connections</h3>
+<aside><div>Connections <b>100　›</b></div><div>Upload slots <b>8　›</b></div></aside>
+<h3>Download behavior</h3>
+<aside><div>Sequential download<i class="off"></i></div><div>Prioritize first and last pieces<i></i></div></aside>
+<h3>Queue</h3><aside><div>Auto-managed<i></i></div></aside>
+</section></article>
+<article><h2>02　Edit a limit</h2><section>
+<header><b>‹ Torrents</b>Torrent Details<b>•••</b></header>
+<nav>Overview <label>Files</label> Peers <strong>Options</strong> More</nav>
+<h3>Speed limits</h3>
+<aside><div>Download <b>Unlimited　›</b></div><div>Upload <b>512 KiB/s　›</b></div></aside>
+<h3>Connections</h3>
+<aside><div>Connections <b>100　›</b></div><div>Upload slots <b>8　›</b></div></aside>
+<address><figure>
+<header><b>Cancel</b>Upload limit<b>Done</b></header>
+<div><span>Unlimited</span><span>Custom</span></div>
+<aside><div>768<small style="border-left:2px solid #235677;padding:3px 0 3px 9px">KiB/s</small></div></aside>
+<p>Done updates your draft. Save Changes applies it to this torrent.</p>
+</figure></address>
+</section></article>
+<article><h2>03　Review and save</h2><section class="dark">
+<nav>Overview <label>Files</label> Peers <strong>Options</strong> More</nav>
+<h3>Download behavior</h3>
+<aside><div>Sequential download<i class="off"></i></div><div>Prioritize first and last pieces<i></i></div></aside>
+<h3>Queue</h3><aside><div>Auto-managed<i></i></div></aside>
+<h3>Seeding</h3>
+<aside><div>Stop at ratio<i></i></div><div>Target ratio<b>2.00　›</b></div><div>At ratio<b>Pause　▾</b></div><div>Super seeding<i class="off"></i></div><div>Seed mode<small>Off</small></div></aside>
+<p>At 2.00, Deluge will pause this torrent.</p>
+<footer><b>Discard</b><em>Save Changes</em></footer>
+</section></article>
+</main>
