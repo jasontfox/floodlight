@@ -128,11 +128,15 @@ final class TorrentInspectorModel {
     }
 
     func rows(_ section: InspectorSection) -> [InspectorField] {
+        let fields = TorrentInspectorContent.fields(for: section)
+        guard section == .storage, let downloadLocation else { return rows(fields) }
         var values = raw
-        if section == .storage, let downloadLocation {
-            values["download_location"] = .string(downloadLocation)
-        }
-        return TorrentInspectorContent.fields(for: section).map { $0.row(in: values, metadata: metadata) }
+        values["download_location"] = .string(downloadLocation)
+        return rows(fields, in: values)
+    }
+
+    func rows(_ fields: [InspectorScalar], in values: [String: TorrentJSON]? = nil) -> [InspectorField] {
+        fields.map { $0.row(in: values ?? raw, metadata: metadata) }
     }
 
     func loadState(_ section: InspectorSection) -> InspectorLoadState { loadStates[section] ?? .idle }

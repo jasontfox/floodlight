@@ -21,14 +21,14 @@ struct TorrentInspectorView: View {
     let didClose: () -> Void
 
     private enum Category: String, CaseIterable {
-        case overview, files, trackers, peers, more
+        case overview, files, peers, options, more
 
         var title: String {
             switch self {
             case .overview: String(localized: "Overview")
             case .files: String(localized: "Files")
-            case .trackers: String(localized: "Trackers")
             case .peers: String(localized: "Peers")
+            case .options: String(localized: "Options")
             case .more: String(localized: "More")
             }
         }
@@ -37,8 +37,8 @@ struct TorrentInspectorView: View {
             switch self {
             case .overview: .overview
             case .files: .files
-            case .trackers: .trackers
             case .peers: .peers
+            case .options: .options
             case .more: nil
             }
         }
@@ -68,6 +68,14 @@ struct TorrentInspectorView: View {
     private var active: Bool { isVisible && scenePhase == .active }
     private var readsActive: Bool {
         active && !transfers.isRunning && !transfers.requiresRemovalRefresh(for: model.hash)
+    }
+
+    private var selectedSectionToRefresh: InspectorSection? {
+        switch selectedCategory {
+        case .options: nil
+        case .more: presentation.moreSection.flatMap { $0.refreshesWithMore ? $0 : nil }
+        default: selectedCategory.section
+        }
     }
 
     private var isConfirmingRemoval: Binding<Bool> {
@@ -201,11 +209,7 @@ struct TorrentInspectorView: View {
             if !model.isRemoved {
                 Button {
                     model.refresh(.overview)
-                    if let section = selectedCategory.section, section != .overview {
-                        model.refresh(section)
-                    } else if selectedCategory == .more,
-                              let section = presentation.moreSection,
-                              section == .metadata || section == .pieces {
+                    if let section = selectedSectionToRefresh, section != .overview {
                         model.refresh(section)
                     }
                 } label: {
@@ -416,9 +420,7 @@ struct TorrentInspectorView: View {
     private func show(_ category: Category) {
         selectedCategory = category
         expandedCategory = category
-        if let section = category.section {
-            model.refresh(section)
-        } else if let section = presentation.moreSection, section == .metadata || section == .pieces {
+        if let section = selectedSectionToRefresh {
             model.refresh(section)
         }
     }
