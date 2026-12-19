@@ -25,3 +25,8 @@ Have signing and notes append their actual outcomes if their jobs run. Keep the 
 1. Add the PR and simulator decision summary to the current Linux gate without another runner. Verify a fresh PR, a reused result, and a failed or missing report all have a clear explanation.
 2. Add the release preflight and archive/notes outcomes. Verify ordinary PRs explain the skipped upload and a rejected dispatch explains the reason before signing could start.
 3. Test the reader path from a PR to the run’s Summary. Keep the condition logs documented as the fallback for inspecting evaluations down to individual steps.
+
+## Progress
+
+- The simulator summary shipped in Floodlight 0.12.6 (1042). The fresh PR and reused dry run both emitted the expected report, and the signed release reused the same hosted evidence. [PR #66](https://github.com/jasontfox/floodlight/pull/66) · [Fresh report](https://github.com/jasontfox/floodlight/actions/runs/50447062685/job/155660330987) · [Reused report](https://github.com/jasontfox/floodlight/actions/runs/50448516418/job/155661213557) · [TestFlight release](https://github.com/jasontfox/floodlight/releases/tag/v0.12.6)
+- The next increment covers TestFlight decisions and the reader-path check. [Design](../features/workflow-visibility-testflight/design.md)
