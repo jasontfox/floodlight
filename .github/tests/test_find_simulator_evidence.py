@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from test_verify_simulator_evidence import (
-    BASE, CANDIDATE, HEAD, POLICY, ROOT, RUN, TREE, Fixture, zip_archive,
+    ATTEMPT, BASE, CANDIDATE, HEAD, MERGE, POLICY, POLICY_TREE, ROOT, RUN, TREE, Fixture, zip_archive,
 )
 
 
@@ -62,14 +62,14 @@ class FinderTests(unittest.TestCase):
         self.records[f"actions/runs/{identifier}/attempts/{run['run_attempt']}/jobs?per_page=100"] = jobs
         return run
 
-    def invoke(self, explicit="", *, candidate=CANDIDATE, policy=POLICY):
+    def invoke(self, explicit="", *, candidate=CANDIDATE, policy=POLICY, checkout=POLICY):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "output"
             output.write_text("existing=true\n")
             with (
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()),
                 patch.object(FINDER.verifier, "GitHub", return_value=self.client),
-                patch.object(FINDER.subprocess, "check_output", return_value=POLICY + "\n"),
+                patch.object(FINDER.subprocess, "check_output", return_value=checkout + "\n"),
             ):
                 status = FINDER.main([
                     "--candidate", candidate, "--policy-commit", policy, "--current-run", str(CURRENT),
@@ -127,6 +127,52 @@ class FinderTests(unittest.TestCase):
             os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_SHA": CANDIDATE, "GITHUB_RUN_ID": str(CURRENT)}
         ):
             self.assert_reuse(self.invoke())
+
+    def test_documentation_skip_validates_exact_fork_pull_request_attempt(self):
+        pull = self.records[self.fixture.pr_path][0]
+        pull.update(state="open", user={"id": 42})
+        pull["head"]["repo"]["id"] = 123
+        number = pull["number"]
+        ref = f"refs/pull/{number}/merge"
+        self.records[CURRENT_PATH].update(
+            event="pull_request", head_sha=HEAD, head_branch=pull["head"]["ref"],
+            head_repository={"id": 123},
+        )
+        attempt_path = f"{CURRENT_PATH}/attempts/{ATTEMPT}"
+        self.records[attempt_path] = deepcopy(self.records[CURRENT_PATH])
+        merge_object = {"type": "commit", "sha": MERGE}
+        self.records[f"git/ref/pull/{number}/merge"] = {"ref": ref, "object": merge_object}
+        self.records["branches/main"]["commit"]["sha"] = BASE
+        self.records[f"git/commits/{BASE}"] = {"sha": BASE, "tree": {"sha": POLICY_TREE}}
+        merge_tree = self.records[f"git/trees/{TREE}?recursive=1"]
+        readme = {"path": "README.md", "type": "blob", "mode": "100644", "sha": HEAD}
+        merge_tree["tree"].append(readme)
+        payload = {"number": number, "repository": self.fixture.run["repository"], "pull_request": pull}
+        with TemporaryDirectory() as directory:
+            event_file = Path(directory) / "event.json"
+            event_file.write_text(json.dumps(payload))
+            with patch.dict(os.environ, {
+                "GITHUB_ACTIONS": "true", "GITHUB_SHA": MERGE, "GITHUB_RUN_ID": str(CURRENT),
+                "GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ATTEMPT": str(ATTEMPT),
+                "GITHUB_REF": ref, "GITHUB_EVENT_PATH": str(event_file),
+            }):
+                def invoke():
+                    return self.invoke(candidate=MERGE, policy=BASE, checkout=BASE)
+
+                self.assertEqual(invoke(), (0, {"existing": "true", "decision": "documentation-only"}))
+                for record, key, bad_value in (
+                    (merge_tree, "truncated", True),
+                    (readme, "mode", "120000"),
+                    (merge_object, "sha", CANDIDATE),
+                    (self.records[attempt_path], "run_attempt", ATTEMPT + 1),
+                ):
+                    with self.subTest(key=key):
+                        original = record[key]
+                        record[key] = bad_value
+                        self.assert_fresh(invoke())
+                        record[key] = original
+                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                    self.assert_fresh(invoke())
 
     def test_current_run_and_other_workflow_are_excluded_before_jobs(self):
         run = self.add_run("failure")

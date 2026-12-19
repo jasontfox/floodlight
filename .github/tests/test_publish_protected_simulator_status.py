@@ -37,7 +37,7 @@ class Candidate(Fixture):
         )
         self.merge_ref = {"ref": f"refs/pull/{self.pull['number']}/merge", "object": {"type": "commit", "sha": MERGE}}
         self.gate = {
-            **self.job, "name": "Simulator gate", "id": self.job["id"] + 1,
+            **self.job, "name": "Simulator gate", "id": self.job["id"] + 1, "steps": [],
         }
         self.run.update(run_number=5, created_at="2026-12-19T11:01:00Z")
         self.responses.update({
@@ -69,6 +69,21 @@ class Candidate(Fixture):
         self.set_archive(zip_archive(json.dumps(self.manifest).encode()))
         with redirect_stdout(StringIO()):
             return PUBLISHER.publish(self, self.event, BASE, PUBLISHER_ID)
+
+    def provide_documentation(self):
+        self.job["conclusion"] = "skipped"
+        marker = {
+            "name": PUBLISHER.verifier.DOCUMENTATION_STEP_PREFIX + MERGE,
+            "status": "completed",
+            "conclusion": "success",
+        }
+        self.gate["steps"].append(marker)
+        self.responses[f"git/trees/{TREE}?recursive=1"]["tree"].extend([
+            {"path": "docs", "sha": BASE, "type": "tree", "mode": "040000"},
+            {"path": "docs/guide.md", "sha": HEAD, "type": "blob", "mode": "100644"},
+        ])
+        self.download = Mock(side_effect=AssertionError("documentation-only PR requested a simulator artifact"))
+        return marker
 
     def provide_reuse(self):
         source = Fixture()
@@ -134,6 +149,41 @@ class ProtectedStatusTests(unittest.TestCase):
         source = candidate.provide_reuse()
         source.job["conclusion"] = "failure"
         self.assert_status(candidate, "failure", "same-tree simulator job did not succeed")
+
+    def test_documentation_only_publishes_without_simulator_evidence(self):
+        candidate = Candidate()
+        candidate.provide_documentation()
+        self.assert_status(candidate, "success", "Verified documentation-only change")
+        candidate.download.assert_not_called()
+
+    def test_documentation_marker_must_confirm_same_merge_and_success(self):
+        for changes in (
+            {"name": PUBLISHER.verifier.DOCUMENTATION_STEP_PREFIX + BASE},
+            {"conclusion": "skipped"},
+        ):
+            with self.subTest(changes=changes):
+                candidate = Candidate()
+                candidate.provide_documentation().update(changes)
+                self.assert_status(candidate, "failure")
+
+    def test_publisher_checks_claimed_documentation_against_current_base(self):
+        for path in ("Floodlight/Link.swift", "release-notes/0.12.2.md", "docs-old/guide.md", "AGENTS.md"):
+            with self.subTest(path=path):
+                candidate = Candidate()
+                candidate.provide_documentation()
+                candidate.responses[f"git/trees/{POLICY_TREE}?recursive=1"]["tree"].append({
+                    "path": path, "sha": HEAD, "type": "blob", "mode": "100644",
+                })
+                self.assert_status(candidate, "failure", "changes more than documentation")
+        candidate = Candidate()
+        candidate.provide_documentation()
+        candidate.responses[f"git/trees/{TREE}?recursive=1"]["tree"].append({
+            "path": ".github/scripts/new.py", "sha": HEAD, "type": "blob", "mode": "100644",
+        })
+        self.assert_status(candidate, "failure", "acknowledgement is missing or stale")
+        candidate.publish.reset_mock()
+        candidate.review()
+        self.assert_status(candidate, "failure", "requires fresh simulator")
 
     def test_rerun_of_reused_evidence_invalidates_success(self):
         candidate = Candidate()

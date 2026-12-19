@@ -91,21 +91,10 @@ def current_candidate(api, run, policy_commit):
         or verifier.timestamp(run["created_at"]) < verifier.timestamp(pull["created_at"])
     ):
         return None
-    main = verifier.protected_main(api)
-    if main["commit"]["sha"] != policy_commit or pull["base"]["sha"] != policy_commit:
+    if pull["base"]["sha"] != policy_commit:
         return None
-    ref = f"pull/{number}/merge"
-    record = api(f"git/ref/{ref}")
-    target = record["object"]
-    merge = target["sha"]
-    require(
-        record["ref"] == f"refs/{ref}" and target["type"] == "commit" and verifier.git_id(merge),
-        "GitHub returned an invalid pull request merge ref",
-    )
-    commit = verifier.get_commit(api, merge)
-    if merge == run["head_sha"] or [parent["sha"] for parent in commit["parents"]] != [policy_commit, run["head_sha"]]:
-        return None
-    return pull, commit
+    commit = verifier.current_pr_merge(api, number, policy_commit, run["head_sha"])
+    return (pull, commit) if commit is not None else None
 
 
 def latest_candidate_run(api, run):
@@ -183,12 +172,23 @@ def coverage(client, run, pull, commit, policy_commit, root):
         result = verifier.verify(client, run["id"], merge, policy_commit, root, exact_commit=True)
     else:
         require(simulator["conclusion"] == "skipped", "Candidate simulator tests failed")
+        documentation = [
+            step for step in gate["steps"] if step["name"].startswith(verifier.DOCUMENTATION_STEP_PREFIX)
+            and verifier.succeeded(step)
+        ]
+        if documentation:
+            require(
+                len(documentation) == 1 and documentation[0]["name"] == verifier.DOCUMENTATION_STEP_PREFIX + merge,
+                "Documentation-only gate did not confirm the current PR merge",
+            )
+            require(verifier.documentation_only(api, baseline, tree), "Current PR merge changes more than documentation")
+            return changed, None, True
         source, attempt, tested_tree = finder.select(client, run["id"], merge, policy_commit, None, root)
         require(tested_tree == tree, "Reused proof does not match the candidate merge tree")
-        return changed, (source, attempt)
+        return changed, (source, attempt), False
 
     require(result == (tree, run["run_attempt"], simulator["id"]), "Fresh coverage disagrees with the candidate attempt")
-    return changed, None
+    return changed, None, False
 
 
 def publish(client, event, policy_commit, publisher_id, root=ROOT):
@@ -205,7 +205,9 @@ def publish(client, event, policy_commit, publisher_id, root=ROOT):
     changed = False
     try:
         attempt_matches(api, run)
-        changed, reused = coverage(client, run, pull, commit, policy_commit, root)
+        changed, reused, documentation_only = coverage(client, run, pull, commit, policy_commit, root)
+        if documentation_only:
+            description = "Verified documentation-only change"
         if reused is not None:
             source, attempt = reused
             selected = verifier.verified_run(api, source)

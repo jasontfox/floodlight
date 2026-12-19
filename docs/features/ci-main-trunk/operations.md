@@ -2,7 +2,9 @@
 
 ## Integrate a change
 
-Open one short-lived branch PR in `jasontfox/floodlight` against protected `main`. The read-only Internal TestFlight workflow tests the synthetic PR merge tree. Its Simulator gate accepts verified full hosted evidence for the exact tree or requires a fresh run. The protected publisher independently checks the run and current PR and writes `Floodlight / protected simulator` to the exact head. Require that status from the GitHub Actions app, require the branch to be up to date, and merge with a merge commit. Auto-merge can wait for the required status.
+Open one short-lived branch PR in `jasontfox/floodlight` against protected `main`. The read-only Internal TestFlight workflow tests the synthetic PR merge tree. Its Simulator gate accepts verified full hosted evidence for the exact tree, requires a fresh run, or verifies a documentation-only exemption on Linux. The protected publisher independently checks the run and current PR and writes `Floodlight / protected simulator` to the exact head. Require that status from the GitHub Actions app, require the branch to be up to date, and merge with a merge commit. Auto-merge can wait for the required status.
+
+A PR qualifies for the Linux-only exemption when the current synthetic merge changes only regular, non-executable files under `docs/` or the root documents `README.md`, `DESIGN.md`, `CONTRIBUTING.md`, and `concepts_brief.md`. The protected publisher repeats the comparison against the current protected base and checks that the exact attempt skipped the simulator before publishing success. Changes to release notes, app files, or CI still require simulator evidence. Release dispatches always require simulator evidence.
 
 For changes to CI workflows, scripts, tests, TestFlight configuration or case inventory, the shared scheme, or the Mac simulator script, the canonical repository owner (GitHub user ID `4161622`) must open the PR from the same repository and put exactly one line in its description matching this format.
 
@@ -16,7 +18,7 @@ Use the current full PR head and require a fresh passing hosted run for the revi
 
 From the PR’s **Checks** tab, open an **Internal TestFlight** check, follow its workflow run link, and select **Summary**. The **Floodlight / protected simulator** status links to the separate protected publisher run.
 
-- **Simulator decision** shows fresh or reused coverage and the evidence behind the gate. The source run carries the `simulator-evidence-<attempt>` artifact. Record its run ID, attempt, and tested tree. For the read-only checker and advisory owner-run SSH tests, see [simulator evidence operations](../ci-simulator-evidence/operations.md).
+- **Simulator decision** shows the documentation-only exemption or the fresh or reused coverage behind the gate. A run with fresh simulator tests carries the `simulator-evidence-<attempt>` artifact. Record its run ID, attempt, and tested tree. For the read-only checker and advisory owner-run SSH tests, see [simulator evidence operations](../ci-simulator-evidence/operations.md).
 - **TestFlight decision** shows why signing was eligible, skipped, rejected, or blocked at the simulator gate. PR runs skip signing and notes because TestFlight delivery requires an explicit workflow dispatch.
 - **TestFlight archive and upload** shows signing, archive verification, the verified version and build when available, the App Store Connect upload, and whether the upload job permits the notes job to proceed to its own checks.
 - **What to Test outcome** shows the verified version and build and the result of publishing the notes.
