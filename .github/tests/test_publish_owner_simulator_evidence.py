@@ -170,7 +170,10 @@ class OwnerMacCliTests(unittest.TestCase):
                     "#!/usr/bin/env bash\n"
                     '[[ " $* " == *" -o ForwardAgent=no "* ]] || exit 3\n'
                     '[[ " $* " == *" -o StrictHostKeyChecking=yes "* ]] || exit 3\n'
-                    f"cat >/dev/null\ncat {shlex.quote(str(directory / 'remote.json'))}\n"
+                    'remote_script=$(cat)\n'
+                    '[[ "$remote_script" == *"export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer"* ]] || exit 3\n'
+                    "echo 'Private Mac evidence directory: /mock/private' >&2\n"
+                    f"cat {shlex.quote(str(directory / 'remote.json'))}\n"
                 )
                 ssh.chmod(0o700)
                 result = subprocess.run(
@@ -181,6 +184,7 @@ class OwnerMacCliTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
                 self.assertEqual(list(directory.glob("floodlight-evidence.*")), [])
+                self.assertIn(b"Private Mac evidence directory: /mock/private", result.stderr)
                 if accepted:
                     self.assertEqual(json.loads(result.stdout), owner_report("ui"))
                 else:

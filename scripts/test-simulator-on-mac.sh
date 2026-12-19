@@ -44,6 +44,7 @@ if [[ "$user_id" == 0 || " $groups " == *" admin "* ]]; then
 fi
 
 evidence_dir=$(mktemp -d "$HOME/floodlight-simulator.XXXXXXXX")
+printf 'Private Mac evidence directory: %s\n' "$evidence_dir" >&2
 workspace=''
 simulator_id=''
 exec 3>&1 4>&2
@@ -68,6 +69,12 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+if [[ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
+    echo "Xcode is required at /Applications/Xcode.app on the Mac." >&4
+    exit 1
+fi
 
 workspace=$(mktemp -d "${TMPDIR:-/tmp}/floodlight-simulator-work.XXXXXXXX")
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
