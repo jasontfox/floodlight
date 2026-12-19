@@ -1,0 +1,63 @@
+name: Publish owner simulator evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: Validated owner Mac simulator evidence JSON
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish advisory commit status
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'jasontfox/floodlight' &&
+      github.repository_id == '1497293456' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.workflow_ref == 'jasontfox/floodlight/.github/workflows/publish-owner-simulator-evidence.yml@refs/heads/main' &&
+      github.workflow_sha == github.sha &&
+      github.actor_id == '4161622' &&
+      github.triggering_actor == 'jasontfox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Verify owner dispatch or rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          test "$GITHUB_ACTOR_ID" = '4161622'
+          test "$TRIGGERING_ACTOR" = 'jasontfox'
+          owner_id="$(gh api --hostname github.com users/jasontfox --jq '.id')"
+          test "$owner_id" = '4161622'
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact owner report and Git object
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/scripts/publish-owner-simulator-evidence.py \
+            --report "$RUNNER_TEMP/simulator-evidence.json" --prepare-from-event "$GITHUB_EVENT_PATH"
+      - name: Retain sanitized owner report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: owner-simulator-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator-evidence.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Publish advisory status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/scripts/publish-owner-simulator-evidence.py \
+            --report "$RUNNER_TEMP/simulator-evidence.json" --publish
