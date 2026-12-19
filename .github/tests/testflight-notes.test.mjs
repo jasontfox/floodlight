@@ -22,13 +22,19 @@ function localization(whatsNew = input.notes, locale = 'en-US') {
     return { type: 'betaBuildLocalizations', id: 'localization-id', attributes: { locale, whatsNew } };
 }
 
+const internalGroup = { type: 'betaGroups', id: 'internal', attributes: { isInternalGroup: true } };
+
 function mockApple({
     builds = [{ data: [build], included: [train] }],
     localizations = [],
     writeStatus = 200,
     savedNotes = input.notes,
     state = 'IN_BETA_TESTING',
-    groups = [{ attributes: { isInternalGroup: true } }],
+    groups = [internalGroup],
+    includedGroups = groups,
+    groupBuild = build,
+    groupLinks,
+    groupTotal,
 } = {}) {
     let current = localizations;
     let lookedUp = 0;
@@ -73,11 +79,26 @@ function mockApple({
                     return Response.json({ data: current });
                 case '/v1/builds/build-id/buildBetaDetail':
                     return Response.json({ data: { attributes: { internalBuildState: state } } });
-                case '/v1/betaGroups':
-                    assert.equal(query['filter[app]'], app.id);
-                    assert.equal(query['filter[builds]'], build.id);
-                    assert.equal(query['filter[isInternalGroup]'], 'true');
-                    return Response.json({ data: groups });
+                case '/v1/builds/build-id':
+                    assert.deepEqual(query, {
+                        'fields[builds]': 'betaGroups',
+                        include: 'betaGroups',
+                        'fields[betaGroups]': 'isInternalGroup',
+                        'limit[betaGroups]': '50',
+                    });
+                    return Response.json({
+                        data: {
+                            ...groupBuild,
+                            relationships: {
+                                betaGroups: {
+                                    data: groups.map(({ id, type }) => ({ id, type })),
+                                    links: groupLinks,
+                                    meta: { paging: { total: groupTotal } },
+                                },
+                            },
+                        },
+                        included: includedGroups,
+                    });
                 default:
                     assert.fail(`Unexpected path: ${url.pathname}`);
             }
@@ -138,6 +159,30 @@ test('updates only the existing en-US localization and reports pending internal 
     }]);
     assert.ok(apple.logs.includes('Internal TestFlight state: MISSING_EXPORT_COMPLIANCE.'));
     assert.ok(apple.logs.some(message => message.includes('no explicit internal TestFlight group association')));
+});
+
+test('ignores internal groups outside the exact build relationship', async () => {
+    const externalGroup = { type: 'betaGroups', id: 'external', attributes: { isInternalGroup: false } };
+    const apple = mockApple({ groups: [externalGroup], includedGroups: [externalGroup, internalGroup] });
+    await publishNotes(input, apple.options);
+    assert.ok(apple.logs.some(message => message.includes('no explicit internal TestFlight group association')));
+    assert.ok(!apple.logs.includes('Internal TestFlight group association verified.'));
+});
+
+test('warns when absence of an internal group cannot be established', async () => {
+    const externalGroup = { type: 'betaGroups', id: 'external', attributes: { isInternalGroup: false } };
+    for (const options of [
+        { includedGroups: [{ ...internalGroup, type: 'builds' }] },
+        { groupBuild: { ...build, id: 'other-build' } },
+        { groupBuild: { ...build, type: 'apps' } },
+        { groups: [externalGroup], groupLinks: { next: '/next-page' } },
+        { groups: [externalGroup], groupTotal: 2 },
+    ]) {
+        const apple = mockApple(options);
+        await publishNotes(input, apple.options);
+        assert.ok(apple.logs.includes('Internal TestFlight state: IN_BETA_TESTING.'));
+        assert.ok(apple.logs.includes('::warning::Internal TestFlight group association could not be verified.'));
+    }
 });
 
 test('leaves matching notes unchanged on a metadata retry', async () => {

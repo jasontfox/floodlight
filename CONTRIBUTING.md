@@ -12,15 +12,14 @@ Use the [design reference](DESIGN.md) when a feature adds or changes a screen.
 
 ## Branches and releases
 
-`main` tracks releases. `develop` is the integration branch. Both require pull requests. Summarize the change and test results in each PR and link the relevant design or issue.
+Keep changes small and open one PR from a short-lived branch into protected `main`. Summarize the change and test results and link the relevant design or issue. Merge with a merge commit after the required `Floodlight / protected simulator` status succeeds on the current head and the branch is up to date.
 
-1. Branch from current `develop` as `feature/<name>`. Merge the implementation into `develop` through a PR.
-2. Cut `release/<version>` from `develop`. Verify the feature against the test server, merge into `main` by PR, and publish the version with a `v<version>` tag on the resulting `main` commit. Use a merge commit for the release PR.
-3. Merge `main` back into `develop` by PR with a merge commit. Fetch the updated branches and bring local `main` and `develop` up to date with `git pull --ff-only` on each before starting the next feature.
-4. After the release is merged and reconciled, delete shipped `feature/*` and `release/*` branches that are no longer needed. Check each branch is included in the release, switch to `develop`, then use `git push origin --delete <branch>` and `git branch -d <branch>`.
+For changes to CI or test policy, the repository owner must add exactly one line in the PR description in the format `CI policy reviewed: <40-character lowercase head SHA>` and obtain a fresh hosted simulator pass. Update the acknowledgement after any head change.
+
+For a release, include the marketing version and What to Test in the PR. Annotate the verified merge commit with the matching `vX.Y.Z` tag, publish the GitHub release, and dispatch internal TestFlight from protected `main` using the exact tagged tip. Follow the [release operations](docs/features/ci-main-trunk/operations.md) for verification, dispatch, recovery, and branch cleanup.
 
 ## Test server
 
-Run automated iOS tests on simulators. Deliver builds for physical iPhone validation through internal TestFlight and record the delivered version and build.
+Run automated iOS tests on simulators. Deliver builds for physical iPhone validation exclusively through internal TestFlight and record the delivered version and build.
 
 Run integration tests against a dedicated Docker container running the latest stable Deluge. Give it its own configuration, credentials, and download directory. Use the test-only Unraid instance for this project and record the Deluge version when reporting results. Keep server addresses, passwords, and session cookies out of Git.
