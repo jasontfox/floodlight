@@ -1,4 +1,5 @@
 import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -27,10 +28,13 @@ def step_script(job, step):
     return textwrap.dedent(step_body(job, step).split("        run: |\n", 1)[1])
 
 
-def run_step(script, *, break_summary=False, **env):
+def run_step(script, *, break_summary=False, event_json=None, **env):
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "output"
         summary = Path(directory) / "summary"
+        event_path = Path(directory) / "event.json"
+        if event_json is not None:
+            event_path.write_text(event_json)
         output.touch()
         if break_summary:
             summary.mkdir()
@@ -39,7 +43,12 @@ def run_step(script, *, break_summary=False, **env):
         run = subprocess.run(
             ["bash", "-e", "-c", script],
             cwd=directory,
-            env={**os.environ, **env, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
+            env={
+                **os.environ, **env,
+                "GITHUB_EVENT_PATH": str(event_path),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            },
             capture_output=True,
             text=True,
             check=False,
@@ -114,25 +123,10 @@ class PilotWorkflowTests(unittest.TestCase):
 
     def test_upload_and_notes_require_protected_owner_dispatch(self):
         for job in ("upload", "notes"):
-            condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", JOBS[job])[1]
             with self.subTest(job=job):
-                for clause in (
-                    "!cancelled()",
-                    "github.repository == 'jasontfox/floodlight'",
-                    "github.ref == 'refs/heads/main'",
-                    "github.ref_protected",
-                    "vars.TESTFLIGHT_UPLOAD_ENABLED == 'true'",
-                    "github.event_name == 'workflow_dispatch' &&\n      toJSON(inputs.dry_run) == 'false' &&",
-                    "github.actor_id == '4161622'",
-                    "github.triggering_actor == 'jasontfox'",
-                ):
-                    self.assertIn(clause, condition)
-                self.assertNotIn("||", condition)
                 self.assertIn('environment: "testflight"', JOBS[job])
-        self.assertIn("needs.gate.result == 'success'", JOBS["upload"])
-        self.assertIn("needs.gate.outputs.authorized == 'true'", JOBS["upload"])
+        self.assertIn("needs: gate", JOBS["upload"])
         self.assertIn("needs: upload", JOBS["notes"])
-        self.assertIn("needs.upload.outputs.marketing_version == inputs.version", JOBS["notes"])
         self.assertNotIn("testflight-rerun.py", JOBS["notes"])
 
     def test_trusted_intent_and_rerun_checks_precede_secret_steps(self):
@@ -146,7 +140,8 @@ class PilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets.", repeat_intent)
         self.assertIn("TESTFLIGHT_EXPECTED_VERSION: ${{ inputs.version }}", signing)
         self.assertIn("check-testflight-intent.py", JOBS["evidence"])
-        self.assertNotIn("inputs.dry_run", JOBS["evidence"] + JOBS["test"] + JOBS["gate"])
+        coverage_authority = JOBS["gate"].split("      - name: Write simulator decision summary", 1)[0]
+        self.assertNotIn("inputs.dry_run", JOBS["evidence"] + JOBS["test"] + coverage_authority)
         self.assertNotIn("secrets.", JOBS["evidence"] + JOBS["test"] + JOBS["gate"])
 
 
@@ -366,6 +361,314 @@ class SimulatorSummaryTests(unittest.TestCase):
                 report, output, _ = run_step(writer, break_summary=True, **env)
                 self.assertIn("::warning", report.stdout + report.stderr)
                 self.assertEqual(output, "")
+
+
+class TestFlightSummaryTests(unittest.TestCase):
+    gate_step = "Write TestFlight decision summary"
+    upload_step = "Write TestFlight upload summary"
+    notes_step = "Write What to Test summary"
+    gate_fields = {
+        "DELIVERY_EVENT": ("github.event_name", "Delivery event", "workflow_dispatch"),
+        "DELIVERY_REPOSITORY": (
+            "github.repository == 'jasontfox/floodlight'", "Canonical repository", "true",
+        ),
+        "DELIVERY_REF": ("github.ref == 'refs/heads/main'", "Exact release ref", "true"),
+        "DELIVERY_PROTECTED": ("github.ref_protected", "Ref protected", "true"),
+        "DELIVERY_OWNER": ("github.actor_id == '4161622'", "Owner actor", "true"),
+        "DELIVERY_TRIGGER": ("github.triggering_actor == 'jasontfox'", "Owner triggering actor", "true"),
+        "DELIVERY_DRY_RUN": ("toJSON(inputs.dry_run)", "Dry run", "false"),
+        "DELIVERY_UPLOAD_ENABLED": (None, "Upload switch", "true"),
+        "INTENT_RESULT": ("needs.evidence.outputs.intent_result", "Release intent", "success"),
+        "PROOF_RESULT": ("needs.evidence.outputs.proof_result", "Evidence selection", "success"),
+        "GATE_RESULT": ("steps.verify.outcome", "Simulator gate", "success"),
+        "GATE_AUTHORIZED": ("steps.verify.outputs.authorized", "Gate authorization", "true"),
+    }
+    upload_fields = {
+        "RERUN_RESULT": ("steps.rerun_guard.outcome", "Rerun guard", "skipped"),
+        "AUTHORIZATION_RESULT": ("steps.authorization.outcome", "Release recheck", "success"),
+        "SIGNING_RESULT": ("steps.signing_assets.outcome", "Signing preparation", "success"),
+        "ARCHIVE_RESULT": ("steps.archive.outcome", "Archive verification", "success"),
+        "UPLOAD_RESULT": ("steps.upload.outcome", "App Store Connect upload", "success"),
+        "CLEANUP_RESULT": ("steps.cleanup.outcome", "Signing cleanup", "success"),
+        "UPLOAD_JOB_RESULT": ("job.status", "Upload job status", "success"),
+        "ARCHIVE_VERSION": ("steps.archive.outputs.marketing_version", "Verified version", "0.12.7"),
+        "ARCHIVE_BUILD": ("steps.archive.outputs.build_number", "Verified build", "1050"),
+        "ARCHIVE_HAS_NOTES": ("steps.archive.outputs.has_notes", "Notes present", "true"),
+        "NOTES_VERSION_MATCH": ("steps.archive.outputs.marketing_version == inputs.version", None, "true"),
+    }
+    notes_fields = {
+        "NOTES_VERSION": ("needs.upload.outputs.marketing_version", "Verified version", "0.12.7"),
+        "NOTES_BUILD": ("needs.upload.outputs.build_number", "Verified build", "1050"),
+        "NOTES_RESULT": ("steps.publish_notes.outcome", "Notes publication", "success"),
+    }
+
+    def reporter_sources(self, job, step, fields):
+        body = step_body(job, step)
+        header = body.split("        run: |\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^        if: (.+)$", header), ["${{ !cancelled() }}"])
+        self.assertIn("        continue-on-error: true\n", header)
+        self.assertNotRegex(body, r"secrets\.|github\.token|GITHUB_TOKEN|GH_TOKEN|GITHUB_OUTPUT")
+        keys = re.findall(r"(?m)^          ([A-Z_]+): ", header)
+        self.assertCountEqual(keys, fields.keys())
+        folded = re.sub(r": >-\n +", ": ", header)
+        folded = re.sub(r"\n {12,}", " ", folded)
+        sources = dict(re.findall(r"(?m)^          ([A-Z_]+): \$\{\{ (.+) \}\}$", folded))
+        self.assertEqual(set(sources), set(fields))
+        for field, (source, _, _) in fields.items():
+            if source is not None:
+                self.assertEqual(sources[field], source, field)
+        return sources
+
+    def test_reporters_observe_exact_release_guards(self):
+        gate = self.reporter_sources("gate", self.gate_step, self.gate_fields)
+        upload = self.reporter_sources("upload", self.upload_step, self.upload_fields)
+        self.reporter_sources("notes", self.notes_step, self.notes_fields)
+        upload_switch = "vars.TESTFLIGHT_UPLOAD_ENABLED == 'true'"
+        self.assertEqual(
+            gate["DELIVERY_UPLOAD_ENABLED"],
+            f"{upload_switch} && 'true' || "
+            "vars.TESTFLIGHT_UPLOAD_ENABLED == 'false' && 'false' || "
+            "vars.TESTFLIGHT_UPLOAD_ENABLED == '' && 'Unset' || 'Unexpected'",
+        )
+        shared = {
+            "!cancelled()",
+            gate["DELIVERY_REPOSITORY"],
+            gate["DELIVERY_REF"],
+            gate["DELIVERY_PROTECTED"],
+            gate["DELIVERY_OWNER"],
+            gate["DELIVERY_TRIGGER"],
+            f"{gate['DELIVERY_EVENT']} == 'workflow_dispatch'",
+            f"{gate['DELIVERY_DRY_RUN']} == 'false'",
+            upload_switch,
+        }
+        clauses = {
+            "upload": {
+                "needs.gate.result == 'success'",
+                "needs.gate.outputs.authorized == 'true'",
+            },
+            "notes": {
+                "needs.upload.result == 'success'",
+                f"{upload['ARCHIVE_HAS_NOTES'].replace('steps.archive', 'needs.upload')} == 'true'",
+                upload["NOTES_VERSION_MATCH"].replace("steps.archive", "needs.upload"),
+            },
+        }
+        for job, extra in clauses.items():
+            with self.subTest(job=job):
+                condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", JOBS[job])[1]
+                actual = [clause.strip() for clause in condition.split("&&")]
+                self.assertCountEqual(actual, shared | extra)
+
+        rerun = "Verify TestFlight rerun eligibility"
+        recheck = "Recheck release intent before signing"
+        signing = "Prepare signing assets"
+        self.assertIn("        if: github.run_attempt != '1'\n", step_body("upload", rerun))
+        for job, steps in {
+            "evidence": {
+                "Verify release intent": "intent",
+                "Select hosted proof or fresh tests": "proof",
+            },
+            "gate": {"Require simulator coverage": "verify"},
+            "upload": {
+                rerun: "rerun_guard", recheck: "authorization", signing: "signing_assets",
+                "Archive and verify signed package": "archive",
+                "Upload to App Store Connect": "upload",
+                "Remove signing and build files": "cleanup",
+            },
+            "notes": {"Set and verify What to Test": "publish_notes"},
+        }.items():
+            offsets = [JOBS[job].index(f"- name: {name}\n") for name in steps]
+            self.assertEqual(offsets, sorted(offsets))
+            for name, step_id in steps.items():
+                self.assertIn(f"        id: {step_id}\n", step_body(job, name))
+        self.assertIn("      authorized: ${{ steps.verify.outputs.authorized }}", JOBS["gate"])
+        for output in ("marketing_version", "build_number", "has_notes"):
+            self.assertIn(f"      {output}: ${{{{ steps.archive.outputs.{output} }}}}", JOBS["upload"])
+        for field, step_id in (("intent_result", "intent"), ("proof_result", "proof")):
+            self.assertIn(f"      {field}: ${{{{ steps.{step_id}.outcome }}}}", JOBS["evidence"])
+        for job, after, report in (
+            ("gate", "Write simulator decision summary", self.gate_step),
+            ("upload", "Remove signing and build files", self.upload_step),
+            ("notes", "Set and verify What to Test", self.notes_step),
+        ):
+            self.assertLess(JOBS[job].index(after), JOBS[job].index(report))
+            self.assertEqual(
+                re.findall(r"(?m)^      - name: (.+)$", JOBS[job])[-1], report,
+            )
+        self.assertIn('    runs-on: "xcode-27"\n', JOBS["upload"])
+        self.assertIn("    runs-on: ubuntu-latest\n", JOBS["notes"])
+        self.assertIn("    permissions:\n      actions: read\n      contents: read\n", JOBS["upload"])
+        self.assertNotIn("    permissions:", JOBS["gate"] + JOBS["notes"])
+
+    def render(self, job, step, heading, fields, *, event_json=None, **env):
+        defaults = {name: value for name, (_, _, value) in fields.items()}
+        run, output, summary = run_step(
+            step_script(job, step), event_json=event_json, **(defaults | env),
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(output, "")
+        self.assertEqual(run.stdout, summary)
+        title, blank, columns, separator, *lines = summary.splitlines()
+        self.assertEqual((title, blank), (f"## {heading}", ""))
+        self.assertRegex(columns, r"^\| [^|]+ \| [^|]+ \|$")
+        self.assertRegex(separator, r"^\|\s*-+\s*\|\s*-+\s*\|$")
+        rows = {}
+        for line in lines:
+            match = re.fullmatch(r"\| ([^|]+) \| ([^|]+) \|", line)
+            self.assertIsNotNone(match, line)
+            label, value = match.groups()
+            self.assertNotIn(label, rows)
+            rows[label] = value
+        return rows
+
+    def gate(self, *, event_json='{"inputs":{"version":"0.12.7"}}', **env):
+        return self.render(
+            "gate", self.gate_step, "TestFlight decision", self.gate_fields, event_json=event_json, **env,
+        )
+
+    def upload(self, **env):
+        return self.render("upload", self.upload_step, "TestFlight archive and upload", self.upload_fields, **env)
+
+    def notes(self, **env):
+        return self.render("notes", self.notes_step, "What to Test outcome", self.notes_fields, **env)
+
+    def test_live_gate_report(self):
+        expected = {label: value for _, label, value in self.gate_fields.values()}
+        self.assertEqual(self.gate(), expected | {
+            "Requested version": "0.12.7",
+            "Signing decision": "Eligible at gate",
+            "Signing reason": "The release inputs and simulator gate passed.",
+            "What to Test scheduling": "Follows a successful upload and the notes job guards.",
+        })
+
+    def test_noneligible_gate_decisions(self):
+        cases = [
+            ({"DELIVERY_EVENT": "pull_request", "DELIVERY_REF": "false", "INTENT_RESULT": "skipped"},
+             "Skipped", "Pull request runs do not deliver to TestFlight."),
+            ({"DELIVERY_EVENT": "push"}, "Rejected", "Expected an explicit workflow dispatch."),
+            ({"INTENT_RESULT": "failure", "PROOF_RESULT": "skipped", "GATE_RESULT": "failure"},
+             "Rejected", "Release intent did not verify."),
+            ({"PROOF_RESULT": "failure", "GATE_RESULT": "failure", "DELIVERY_DRY_RUN": "true"},
+             "Rejected", "Simulator evidence selection did not succeed."),
+            ({"GATE_RESULT": "failure", "GATE_AUTHORIZED": "", "DELIVERY_DRY_RUN": "true"},
+             "Blocked", "Simulator coverage or gate authorization did not pass."),
+            ({"GATE_AUTHORIZED": ""}, "Blocked", "Simulator coverage or gate authorization did not pass."),
+            ({"DELIVERY_DRY_RUN": "true", "DELIVERY_UPLOAD_ENABLED": "false"}, "Skipped", "Dry run requested."),
+            ({"DELIVERY_DRY_RUN": "true"}, "Skipped", "Dry run requested."),
+            *[({"DELIVERY_DRY_RUN": value}, "Blocked", "The dry-run value could not be verified.")
+              for value in ("", "null", '"false"')],
+            *[({"DELIVERY_UPLOAD_ENABLED": value}, "Skipped", "Uploads are disabled by the repository switch.")
+              for value in ("false", "Unset", "Unexpected")],
+            *[({field: "false"}, "Rejected", "The request did not match the protected repository, ref, and owner requirements.")
+              for field in ("DELIVERY_REPOSITORY", "DELIVERY_REF", "DELIVERY_PROTECTED", "DELIVERY_OWNER", "DELIVERY_TRIGGER")],
+        ]
+        for env, decision, reason in cases:
+            with self.subTest(env=env):
+                rows = self.gate(**env)
+                self.assertEqual(rows["Signing decision"], decision)
+                self.assertEqual(rows["Signing reason"], reason)
+                self.assertEqual(rows["What to Test scheduling"], "Skipped with signing.")
+                if env.get("DELIVERY_EVENT") == "pull_request":
+                    self.assertEqual(rows["Requested version"], "Unset")
+                    self.assertEqual(rows["Dry run"], "Unset")
+
+    def test_event_file_only_displays_valid_requested_version(self):
+        injection = "0.12.7|\n::error::not-for-logs\n\x00"
+        for version in (injection, "0.12.7\n", "01.12.7", "０.12.7", "1." + "9" * 61 + ".7", 127, [], None):
+            with self.subTest(version=version):
+                event_json = json.dumps({"inputs": {"version": version, "commit": injection}})
+                self.assertEqual(self.gate(event_json=event_json)["Requested version"], "Unexpected")
+        for event_json, expected in (
+            (None, "Unexpected"),
+            ("{}", "Unset"),
+            ('{"inputs":{}}', "Unset"),
+            ('{"inputs":{"version":""}}', "Unset"),
+            ('{"inputs":', "Unexpected"),
+            ('{"inputs":[]}', "Unexpected"),
+            ("[]", "Unexpected"),
+        ):
+            with self.subTest(event_json=event_json):
+                self.assertEqual(self.gate(event_json=event_json)["Requested version"], expected)
+        self.assertEqual(
+            self.gate(event_json=json.dumps({"inputs": {"version": "0.12.7", "commit": injection}})),
+            self.gate(),
+        )
+        boundary_version = "0." + "9" * 60 + ".0"
+        event_json = json.dumps({"inputs": {"version": boundary_version}})
+        self.assertEqual(self.gate(event_json=event_json)["Requested version"], boundary_version)
+
+    def test_gate_malformed_status_and_boolean_fields(self):
+        for field, (_, label, _) in self.gate_fields.items():
+            for value, expected in (("", "Unset"), ("true|\n::warning::injected", "Unexpected")):
+                with self.subTest(field=field, value=value):
+                    self.assertEqual(self.gate(**{field: value})[label], expected)
+
+    def test_archive_and_upload_outcomes(self):
+        ready = "Ready for the notes job guards."
+        expected = {label: value for _, label, value in self.upload_fields.values() if label}
+        self.assertEqual(self.upload(), expected | {"What to Test scheduling": ready})
+        for signing, archive, upload, cleanup in (
+            ("failure", "skipped", "skipped", "success"),
+            ("success", "failure", "skipped", "success"),
+            ("success", "success", "failure", "success"),
+            ("success", "success", "success", "failure"),
+        ):
+            with self.subTest(signing=signing, archive=archive, upload=upload, cleanup=cleanup):
+                rows = self.upload(
+                    SIGNING_RESULT=signing, ARCHIVE_RESULT=archive, UPLOAD_RESULT=upload,
+                    CLEANUP_RESULT=cleanup, UPLOAD_JOB_RESULT="failure",
+                )
+                self.assertEqual(rows["Signing preparation"], signing)
+                self.assertEqual(rows["Archive verification"], archive)
+                self.assertEqual(rows["App Store Connect upload"], upload)
+                self.assertEqual(rows["Signing cleanup"], cleanup)
+                self.assertEqual(rows["Upload job status"], "failure")
+                self.assertEqual(rows["What to Test scheduling"], "Blocked by the upload job status.")
+                for label in ("Verified version", "Verified build", "Notes present"):
+                    self.assertEqual(rows[label], expected[label] if archive == "success" else "Unset")
+        for env, reason in (
+            ({"ARCHIVE_HAS_NOTES": "false", "NOTES_VERSION_MATCH": "false"},
+             "Skipped because the archive has no verified notes."),
+            ({"NOTES_VERSION_MATCH": "false"}, "Blocked because the archive version did not match the request."),
+        ):
+            with self.subTest(env=env):
+                self.assertEqual(self.upload(**env)["What to Test scheduling"], reason)
+
+    def test_notes_outcome_is_independent_of_upload_success(self):
+        for outcome in ("success", "failure", "skipped", "cancelled"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self.notes(NOTES_RESULT=outcome), {
+                    "Verified version": "0.12.7",
+                    "Verified build": "1050",
+                    "Notes publication": outcome,
+                })
+
+    def test_unwritable_summary_leaves_sanitized_report_in_log(self):
+        for job, step, heading, fields, failure in (
+            ("gate", self.gate_step, "TestFlight decision", self.gate_fields, {"GATE_RESULT": "failure"}),
+            ("upload", self.upload_step, "TestFlight archive and upload", self.upload_fields,
+             {"UPLOAD_JOB_RESULT": "failure"}),
+            ("notes", self.notes_step, "What to Test outcome", self.notes_fields, {"NOTES_RESULT": "failure"}),
+        ):
+            with self.subTest(job=job):
+                env = {name: value for name, (_, _, value) in fields.items()} | failure
+                run, output, _ = run_step(step_script(job, step), break_summary=True, **env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(output, "")
+                self.assertTrue(run.stdout.startswith(f"## {heading}\n"))
+                self.assertIn("::warning::", run.stdout + run.stderr)
+
+    def test_upload_and_notes_metadata_is_safe(self):
+        for render, fields in ((self.upload, self.upload_fields), (self.notes, self.notes_fields)):
+            for field, (_, label, _) in fields.items():
+                if label is None:
+                    continue
+                for value, expected in (("", "Unset"), ("0.12.7|\n::error::injected", "Unexpected")):
+                    with self.subTest(field=field, value=value):
+                        self.assertEqual(render(**{field: value})[label], expected)
+        for build in ("0", "01050", "1" * 21, "１０５０", "1050\n"):
+            with self.subTest(build=build):
+                self.assertEqual(self.upload(ARCHIVE_BUILD=build)["Verified build"], "Unexpected")
+                self.assertEqual(self.notes(NOTES_BUILD=build)["Verified build"], "Unexpected")
 
 
 class PilotRerunTests(unittest.TestCase):
