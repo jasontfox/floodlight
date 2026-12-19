@@ -12,7 +12,16 @@ CI policy reviewed: <40-character lowercase head SHA>
 
 Use the current full PR head and require a fresh passing hosted run for the revised policy. Update the line if the head changes.
 
-Open the protected status's target run and the candidate Internal TestFlight run to inspect the decision and simulator proof. The source run carries the `simulator-evidence-<attempt>` artifact. Record the source run ID, attempt and tested tree. The [simulator evidence operations](../ci-simulator-evidence/operations.md) cover the read-only checker and owner-run SSH simulator tests. Owner-run reports are advisory.
+## Read workflow decisions
+
+From the PR’s **Checks** tab, open an **Internal TestFlight** check, follow its workflow run link, and select **Summary**. The **Floodlight / protected simulator** status links to the separate protected publisher run.
+
+- **Simulator decision** shows fresh or reused coverage and the evidence behind the gate. The source run carries the `simulator-evidence-<attempt>` artifact. Record its run ID, attempt, and tested tree. For the read-only checker and advisory owner-run SSH tests, see [simulator evidence operations](../ci-simulator-evidence/operations.md).
+- **TestFlight decision** shows why signing was eligible, skipped, rejected, or blocked at the simulator gate. PR runs skip signing and notes because TestFlight delivery requires an explicit workflow dispatch.
+- **TestFlight archive and upload** shows signing, archive verification, the verified version and build when available, the App Store Connect upload, and whether the upload job permits the notes job to proceed to its own checks.
+- **What to Test outcome** shows the verified version and build and the result of publishing the notes.
+
+A skipped or canceled release job, an environment denial, or an infrastructure failure can leave its section absent. Check the run’s job status and the gate’s **TestFlight decision** for context. To inspect a job-level condition when logs are available, open the job, choose **Download log archive**, and read **Evaluating**, **Expanded**, and **Result** in `JOB-NAME/system.txt`. Skipped jobs may have no condition log. For step-level expressions, enable step debug logging for a rerun. [GitHub job condition logs](https://docs.github.com/en/actions/how-tos/monitor-workflows/view-job-condition-logs)
 
 ## Prepare and dispatch a release
 
