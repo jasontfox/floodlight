@@ -6,6 +6,18 @@ on:
   push:
     branches: ["develop"]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA of the protected develop tip
+        required: true
+        type: string
+      version:
+        description: Tagged marketing version to deliver
+        required: true
+        type: string
+      source_run:
+        description: Successful Internal TestFlight source run ID
+        type: string
 
 permissions:
   contents: read
@@ -38,8 +50,65 @@ concurrency:
   queue: max
 
 jobs:
+  evidence:
+    name: Select simulator evidence
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      authorized: ${{ steps.intent.outputs.authorized }}
+      decision: ${{ steps.proof.outputs.decision }}
+      source_run: ${{ steps.proof.outputs.source_run }}
+      source_attempt: ${{ steps.proof.outputs.source_attempt }}
+      tested_tree: ${{ steps.proof.outputs.tested_tree }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        if: github.repository == 'jasontfox/floodlight'
+        with:
+          repository: jasontfox/floodlight
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Verify release intent
+        id: intent
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != "$TESTFLIGHT_REPOSITORY" || ! -f .github/scripts/check-testflight-intent.py ]]; then
+            echo "::error::The release intent checker is unavailable on protected main."
+            exit 1
+          fi
+          policy_commit="$(git rev-parse HEAD)"
+          python3 -B .github/scripts/check-testflight-intent.py --policy-commit="$policy_commit" \
+            --commit="$RELEASE_COMMIT" --version="$RELEASE_VERSION"
+          echo 'authorized=true' >> "$GITHUB_OUTPUT"
+      - name: Select hosted proof or fresh tests
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run || '' }}
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != "$TESTFLIGHT_REPOSITORY" || ! -f .github/scripts/find-simulator-evidence.py ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == 'pull_request' || "$GITHUB_EVENT_NAME" == 'push' ]]; then
+              echo 'decision=fresh' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::The evidence finder is unavailable on protected main."
+            exit 1
+          fi
+          policy_commit="$(git rev-parse HEAD)"
+          python3 -B .github/scripts/find-simulator-evidence.py --candidate="$GITHUB_SHA" \
+            --policy-commit="$policy_commit" --current-run="$GITHUB_RUN_ID" \
+            --source-run="$SOURCE_RUN" --output="$GITHUB_OUTPUT"
+
   test:
     name: iOS simulator tests
+    needs: evidence
+    if: needs.evidence.outputs.decision == 'fresh'
     runs-on: "xcode-27"
     timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
     steps:
@@ -71,7 +140,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$simulator_id" \
             -resultBundlePath "$RUNNER_TEMP/floodlight-simulator.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
-      # Evidence is advisory while the verifier runs in shadow mode.
+      # A recording error keeps this run from supplying proof for future runs.
       - name: Record simulator evidence
         id: evidence
         continue-on-error: true
@@ -91,15 +160,57 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  gate:
+    name: Simulator gate
+    needs: [evidence, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      authorized: ${{ steps.verify.outputs.authorized }}
+    steps:
+      - name: Require simulator coverage
+        id: verify
+        env:
+          EVIDENCE_RESULT: ${{ needs.evidence.result }}
+          DECISION: ${{ needs.evidence.outputs.decision }}
+          TEST_RESULT: ${{ needs.test.result }}
+          AUTHORIZED: ${{ needs.evidence.outputs.authorized }}
+          SOURCE_RUN: ${{ needs.evidence.outputs.source_run }}
+          SOURCE_ATTEMPT: ${{ needs.evidence.outputs.source_attempt }}
+          TESTED_TREE: ${{ needs.evidence.outputs.tested_tree }}
+        run: |
+          case "$EVIDENCE_RESULT:$DECISION:$TEST_RESULT" in
+            success:fresh:success)
+              echo 'The fresh simulator suite passed.' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            success:reuse:skipped)
+              printf 'Reused [simulator run %s, attempt %s](https://github.com/jasontfox/floodlight/actions/runs/%s/attempts/%s), tested tree `%s`.\n' \
+                "$SOURCE_RUN" "$SOURCE_ATTEMPT" "$SOURCE_RUN" "$SOURCE_ATTEMPT" "$TESTED_TREE" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::error::Unexpected simulator coverage: $EVIDENCE_RESULT/$DECISION/$TEST_RESULT"
+              exit 1
+              ;;
+          esac
+          if [[ "$AUTHORIZED" == 'true' ]]; then
+            echo 'authorized=true' >> "$GITHUB_OUTPUT"
+          fi
+
   upload:
     name: Upload internal TestFlight build
-    needs: test
+    needs: gate
     if: >-
+      !cancelled() &&
+      needs.gate.result == 'success' &&
+      needs.gate.outputs.authorized == 'true' &&
       github.repository == 'jasontfox/floodlight' &&
       github.ref == 'refs/heads/develop' &&
       github.ref_protected &&
       vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '4161622' &&
+      github.triggering_actor == 'jasontfox'
     permissions:
       actions: read
       contents: read
@@ -117,13 +228,34 @@ jobs:
           test "$GITHUB_REF" = "refs/heads/$TESTFLIGHT_BRANCH"
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: jasontfox/floodlight
+          ref: refs/heads/main
+          path: trusted-policy
           persist-credentials: false
       - name: Verify TestFlight rerun eligibility
         if: github.run_attempt != '1'
+        working-directory: trusted-policy
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/testflight-rerun.py
+        run: python3 -B .github/scripts/testflight-rerun.py
+      - name: Recheck release intent before signing
+        id: authorization
+        working-directory: trusted-policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          policy_commit="$(git rev-parse HEAD)"
+          python3 -B .github/scripts/check-testflight-intent.py --policy-commit="$policy_commit" \
+            --commit="$RELEASE_COMMIT" --version="$RELEASE_VERSION"
       - name: Prepare signing assets
+        working-directory: source
         env:
           TESTFLIGHT_CERTIFICATE_BASE64: ${{ secrets.TESTFLIGHT_CERTIFICATE_BASE64 }}
           TESTFLIGHT_CERTIFICATE_PASSWORD: ${{ secrets.TESTFLIGHT_CERTIFICATE_PASSWORD }}
@@ -131,28 +263,37 @@ jobs:
         run: bash .github/scripts/internal-testflight.sh prepare
       - name: Archive and verify signed package
         id: archive
+        working-directory: source
+        env:
+          TESTFLIGHT_EXPECTED_VERSION: ${{ inputs.version }}
         run: bash .github/scripts/internal-testflight.sh archive
       - name: Upload to App Store Connect
+        working-directory: source
         env:
           APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: bash .github/scripts/internal-testflight.sh upload
       - name: Remove signing and build files
-        if: always()
+        if: always() && steps.authorization.outcome == 'success'
+        working-directory: source
         run: bash .github/scripts/internal-testflight.sh cleanup
 
   notes:
     name: Publish TestFlight notes
     needs: upload
     if: >-
+      !cancelled() &&
       needs.upload.result == 'success' &&
       needs.upload.outputs.has_notes == 'true' &&
+      needs.upload.outputs.marketing_version == inputs.version &&
       github.repository == 'jasontfox/floodlight' &&
       github.ref == 'refs/heads/develop' &&
       github.ref_protected &&
       vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '4161622' &&
+      github.triggering_actor == 'jasontfox'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment: "testflight"
