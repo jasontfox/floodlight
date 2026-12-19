@@ -51,15 +51,13 @@ class IntentTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "Release")
         self.policy = self.git("rev-parse", "HEAD")
-        self.git("commit", "--allow-empty", "-qm", "Reconcile")
-        self.commit = self.git("rev-parse", "HEAD")
-        self.git("checkout", "--quiet", "--detach", self.policy)
+        self.commit = self.policy
         self.set_pinned_records()
 
     def set_pinned_records(self):
         self.env = {
             "GITHUB_REPOSITORY": INTENT.REPOSITORY,
-            "GITHUB_REF": "refs/heads/develop",
+            "GITHUB_REF": "refs/heads/main",
             "GITHUB_REF_PROTECTED": "true",
             "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_SHA": self.commit,
@@ -71,7 +69,7 @@ class IntentTest(unittest.TestCase):
         run = {
             "id": 42, "run_attempt": 2, "workflow_id": INTENT.WORKFLOW_ID,
             "path": INTENT.WORKFLOW_PATH, "head_sha": self.commit,
-            "head_branch": "develop", "event": "workflow_dispatch",
+            "head_branch": "main", "event": "workflow_dispatch",
             "repository": repository, "head_repository": deepcopy(repository),
             "actor": {"id": INTENT.OWNER_ID},
             "triggering_actor": {"id": INTENT.OWNER_ID},
@@ -85,7 +83,6 @@ class IntentTest(unittest.TestCase):
                 "sha": TAG_SHA, "tag": f"v{VERSION}",
                 "object": {"type": "commit", "sha": self.policy},
             },
-            f"git/commits/{self.policy}": {"sha": self.policy, "tree": {"sha": self.tree}},
             f"git/commits/{self.commit}": {"sha": self.commit, "tree": {"sha": self.tree}},
             f"contents/{INTENT.WORKFLOW_PATH}?ref={self.commit}": {
                 "path": INTENT.WORKFLOW_PATH, "type": "file",
@@ -93,9 +90,6 @@ class IntentTest(unittest.TestCase):
             },
             "branches/main": {
                 "name": "main", "protected": True, "commit": {"sha": self.policy},
-            },
-            "branches/develop": {
-                "name": "develop", "protected": True, "commit": {"sha": self.commit},
             },
         }
 
@@ -119,18 +113,24 @@ class IntentTest(unittest.TestCase):
         old, record[fields[-1]] = record[fields[-1]], value
         return record, old
 
-    def test_accepts_different_commits_with_identical_release_tree(self):
-        self.assertNotEqual(self.commit, self.policy)
+    def test_accepts_current_protected_main_dispatch(self):
         self.verify()
+
+    def test_rejects_different_commits_with_identical_release_tree(self):
+        self.git("commit", "--allow-empty", "-qm", "Different commit")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), self.tree)
+        with self.assertRaisesRegex(INTENT.Rejection, "dispatch commit must match"):
+            self.verify(api=lambda path: self.fail(f"Unexpected API call {path}"))
 
     def test_rejects_runner_context_mismatch_before_api(self):
         for key, value in (
             ("GITHUB_REPOSITORY", "other/floodlight"),
-            ("GITHUB_REF", "refs/heads/main"),
+            ("GITHUB_REF", "refs/heads/develop"),
             ("GITHUB_REF_PROTECTED", "false"),
             ("GITHUB_EVENT_NAME", "push"),
-            ("GITHUB_SHA", self.policy),
-            ("GITHUB_WORKFLOW_SHA", self.policy),
+            ("GITHUB_SHA", "c" * 40),
+            ("GITHUB_WORKFLOW_SHA", "c" * 40),
             ("GITHUB_RUN_ID", "../42"),
             ("GITHUB_RUN_ATTEMPT", "0"),
         ):
@@ -150,7 +150,7 @@ class IntentTest(unittest.TestCase):
                 (("path",), ".github/workflows/other.yml"),
                 (("repository", "id"), 1), (("head_repository", "full_name"), "other/floodlight"),
                 (("actor", "id"), 1), (("triggering_actor", "id"), 1),
-                (("head_sha",), self.policy), (("head_branch",), "main"), (("event",), "push"),
+                (("head_sha",), "c" * 40), (("head_branch",), "develop"), (("event",), "push"),
             ):
                 with self.subTest(path=path, fields=fields):
                     record, old = self.replace_record(path, fields, value)
@@ -162,17 +162,14 @@ class IntentTest(unittest.TestCase):
         self.verify()
         for path, fields, value in (
             ("branches/main", ("protected",), False),
-            ("branches/develop", ("protected",), False),
-            ("branches/main", ("commit", "sha"), self.commit),
-            ("branches/develop", ("commit", "sha"), self.policy),
+            ("branches/main", ("commit", "sha"), "c" * 40),
             (TAG_PATH, ("ref",), "refs/tags/v0.12.2"),
             (TAG_PATH, ("object", "type"), "commit"),
             (TAG_PATH, ("object", "sha"), "../../../wrong"),
             (TAG_OBJECT_PATH, ("sha",), "a" * 40),
             (TAG_OBJECT_PATH, ("tag",), "v0.12.2"),
             (TAG_OBJECT_PATH, ("object", "type"), "tag"),
-            (TAG_OBJECT_PATH, ("object", "sha"), self.commit),
-            (f"git/commits/{self.policy}", ("tree", "sha"), "c" * 40),
+            (TAG_OBJECT_PATH, ("object", "sha"), "c" * 40),
             (f"git/commits/{self.commit}", ("tree", "sha"), "c" * 40),
             (f"contents/{INTENT.WORKFLOW_PATH}?ref={self.commit}", ("sha",), "c" * 40),
         ):
@@ -183,7 +180,7 @@ class IntentTest(unittest.TestCase):
                 record[fields[-1]] = old
 
     def test_rejects_wrong_policy_checkout(self):
-        self.git("checkout", "--quiet", "--detach", self.commit)
+        self.git("commit", "--allow-empty", "-qm", "Different checkout")
         with self.assertRaisesRegex(INTENT.Rejection, "policy checkout"):
             self.verify()
 

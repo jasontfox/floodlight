@@ -2,13 +2,11 @@ name: Internal TestFlight
 
 on:
   pull_request:
-    branches: ["develop", "release/**", "main"]
-  push:
-    branches: ["develop"]
+    branches: ["main"]
   workflow_dispatch:
     inputs:
       commit:
-        description: Full commit SHA of the protected develop tip
+        description: Full commit SHA of the protected main tip
         required: true
         type: string
       version:
@@ -18,6 +16,10 @@ on:
       source_run:
         description: Successful Internal TestFlight source run ID
         type: string
+      dry_run:
+        description: Verify release intent and simulator coverage without delivery
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ permissions:
 env:
   DEVELOPER_DIR: "/Applications/Xcode_27.2.app/Contents/Developer"
   TESTFLIGHT_REPOSITORY: "jasontfox/floodlight"
-  TESTFLIGHT_BRANCH: "develop"
+  TESTFLIGHT_BRANCH: "main"
   TESTFLIGHT_XCODE_FLAG: "-project"
   TESTFLIGHT_XCODE_CONTAINER: "Floodlight.xcodeproj"
   TESTFLIGHT_SCHEME: "Floodlight"
@@ -43,8 +45,8 @@ env:
 concurrency:
   group: >-
     ${{ github.repository == 'jasontfox/floodlight' &&
-        github.ref == 'refs/heads/develop' &&
-        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'workflow_dispatch' &&
         'testflight-testflight' || format('testflight-test-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: max
@@ -93,7 +95,7 @@ jobs:
           SOURCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run || '' }}
         run: |
           if [[ "$GITHUB_REPOSITORY" != "$TESTFLIGHT_REPOSITORY" || ! -f .github/scripts/find-simulator-evidence.py ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == 'pull_request' || "$GITHUB_EVENT_NAME" == 'push' ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
               echo 'decision=fresh' >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -205,10 +207,11 @@ jobs:
       needs.gate.result == 'success' &&
       needs.gate.outputs.authorized == 'true' &&
       github.repository == 'jasontfox/floodlight' &&
-      github.ref == 'refs/heads/develop' &&
+      github.ref == 'refs/heads/main' &&
       github.ref_protected &&
       vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
       github.event_name == 'workflow_dispatch' &&
+      toJSON(inputs.dry_run) == 'false' &&
       github.actor_id == '4161622' &&
       github.triggering_actor == 'jasontfox'
     permissions:
@@ -288,10 +291,11 @@ jobs:
       needs.upload.outputs.has_notes == 'true' &&
       needs.upload.outputs.marketing_version == inputs.version &&
       github.repository == 'jasontfox/floodlight' &&
-      github.ref == 'refs/heads/develop' &&
+      github.ref == 'refs/heads/main' &&
       github.ref_protected &&
       vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
       github.event_name == 'workflow_dispatch' &&
+      toJSON(inputs.dry_run) == 'false' &&
       github.actor_id == '4161622' &&
       github.triggering_actor == 'jasontfox'
     runs-on: ubuntu-latest

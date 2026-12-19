@@ -76,7 +76,7 @@ class PilotWorkflowTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0)
         self.assertEqual(output, "")
 
-    def test_bootstrap_falls_back_for_ordinary_checks_only(self):
+    def test_bootstrap_falls_back_for_pull_requests_only(self):
         script = step_script("evidence", "Select hosted proof or fresh tests")
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
@@ -84,7 +84,7 @@ class PilotWorkflowTests(unittest.TestCase):
                     script, GITHUB_REPOSITORY="jasontfox/floodlight",
                     TESTFLIGHT_REPOSITORY="jasontfox/floodlight", GITHUB_EVENT_NAME=event,
                 )
-                if event == "workflow_dispatch":
+                if event != "pull_request":
                     self.assertNotEqual(run.returncode, 0)
                     self.assertEqual(output, "")
                 else:
@@ -98,6 +98,18 @@ class PilotWorkflowTests(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertEqual(output, "")
 
+    def test_main_triggers_and_default_dry_run(self):
+        triggers = WORKFLOW.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn('  pull_request:\n    branches: ["main"]\n', triggers)
+        self.assertEqual(
+            re.findall(r"(?m)^  ([a-z_]+):", triggers),
+            ["pull_request", "workflow_dispatch"],
+        )
+        self.assertRegex(
+            triggers,
+            r"(?m)^      dry_run:\n        description: .+\n        type: boolean\n        default: true$",
+        )
+
     def test_upload_and_notes_require_protected_owner_dispatch(self):
         for job in ("upload", "notes"):
             condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", JOBS[job])[1]
@@ -105,10 +117,10 @@ class PilotWorkflowTests(unittest.TestCase):
                 for clause in (
                     "!cancelled()",
                     "github.repository == 'jasontfox/floodlight'",
-                    "github.ref == 'refs/heads/develop'",
+                    "github.ref == 'refs/heads/main'",
                     "github.ref_protected",
                     "vars.TESTFLIGHT_UPLOAD_ENABLED == 'true'",
-                    "github.event_name == 'workflow_dispatch'",
+                    "github.event_name == 'workflow_dispatch' &&\n      toJSON(inputs.dry_run) == 'false' &&",
                     "github.actor_id == '4161622'",
                     "github.triggering_actor == 'jasontfox'",
                 ):
@@ -132,6 +144,7 @@ class PilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets.", repeat_intent)
         self.assertIn("TESTFLIGHT_EXPECTED_VERSION: ${{ inputs.version }}", signing)
         self.assertIn("check-testflight-intent.py", JOBS["evidence"])
+        self.assertNotIn("inputs.dry_run", JOBS["evidence"] + JOBS["test"] + JOBS["gate"])
         self.assertNotIn("secrets.", JOBS["evidence"] + JOBS["test"] + JOBS["gate"])
 
 

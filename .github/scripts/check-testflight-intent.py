@@ -105,9 +105,10 @@ def verify_intent(api, repo, env, policy_commit, commit, version):
         and len(version) <= 64 and re.fullmatch(VERSION_PATTERN, version),
         "expected exact commit IDs and a numeric major.minor.patch version",
     )
+    require(commit == policy_commit, "dispatch commit must match the protected main checkout")
     require(
         env.get("GITHUB_REPOSITORY") == REPOSITORY
-        and env.get("GITHUB_REF") == "refs/heads/develop"
+        and env.get("GITHUB_REF") == "refs/heads/main"
         and env.get("GITHUB_REF_PROTECTED") == "true"
         and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
         and env.get("GITHUB_SHA") == commit
@@ -128,7 +129,7 @@ def verify_intent(api, repo, env, policy_commit, commit, version):
         require(
             exact_id(run["id"], int(run_id)) and exact_id(run["run_attempt"], int(attempt))
             and exact_id(run["workflow_id"], WORKFLOW_ID) and run["path"] == WORKFLOW_PATH
-            and run["head_sha"] == commit and run["head_branch"] == "develop"
+            and run["head_sha"] == commit and run["head_branch"] == "main"
             and run["event"] == "workflow_dispatch"
             and all(
                 exact_id(run[key]["id"], REPOSITORY_ID) and run[key]["full_name"] == REPOSITORY
@@ -154,13 +155,12 @@ def verify_intent(api, repo, env, policy_commit, commit, version):
         "release tag does not point to the main policy commit",
     )
 
-    policy_tree = git(repo, "rev-parse", f"{policy_commit}^{{tree}}").strip()
-    for sha in dict.fromkeys((policy_commit, commit)):
-        record = api(f"git/commits/{sha}")
-        require(
-            record["sha"] == sha and record["tree"]["sha"] == policy_tree,
-            "dispatch and tagged main commits must have the same exact tree",
-        )
+    tree = git(repo, "rev-parse", f"{commit}^{{tree}}").strip()
+    record = api(f"git/commits/{commit}")
+    require(
+        record["sha"] == commit and record["tree"]["sha"] == tree,
+        "GitHub commit tree does not match the protected main checkout",
+    )
     workflow = api(f"contents/{WORKFLOW_PATH}?ref={commit}")
     require(
         workflow["path"] == WORKFLOW_PATH and workflow["type"] == "file"
@@ -171,14 +171,12 @@ def verify_intent(api, repo, env, policy_commit, commit, version):
     project = committed_file(repo, policy_commit, PROJECT_PATH)
     require_app_version(git(repo, "cat-file", "blob", project), version)
 
-    # Read the mutable branch tips last to reduce the interval between the
-    # verification and its use. The signing job repeats this entire check.
-    for branch, sha in (("main", policy_commit), ("develop", commit)):
-        tip = api(f"branches/{branch}")
-        require(
-            tip["name"] == branch and tip["protected"] is True and tip["commit"]["sha"] == sha,
-            f"expected the current protected {branch} tip",
-        )
+    # Read the mutable branch tip last. The signing job repeats this check.
+    tip = api("branches/main")
+    require(
+        tip["name"] == "main" and tip["protected"] is True and tip["commit"]["sha"] == commit,
+        "expected the current protected main tip",
+    )
 
 
 class ArgumentParser(argparse.ArgumentParser):
