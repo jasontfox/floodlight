@@ -2,6 +2,10 @@ import Foundation
 
 enum InspectorSection: Hashable {
     case overview, files, trackers, peers, metadata, storage, options, pieces, additional
+
+    var refreshesWithMore: Bool {
+        self == .metadata || self == .trackers || self == .pieces
+    }
 }
 
 struct InspectorField: Identifiable, Equatable {
@@ -330,20 +334,32 @@ enum TorrentInspectorContent {
         .init("move_completed_path", "Move destination", .text, alias: "move_on_completed_path")
     ]
 
-    static let options: [InspectorScalar] = [
-        .init("auto_managed", "Auto-managed", .bool, alias: "is_auto_managed"),
-        .init("max_connections", "Connection limit", .limit),
-        .init("max_upload_slots", "Upload slot limit", .limit),
-        .init("max_download_speed", "Download speed limit", .speedLimit),
-        .init("max_upload_speed", "Upload speed limit", .speedLimit),
-        .init("prioritize_first_last_pieces", "Prioritize first and last pieces", .bool, alias: "prioritize_first_last"),
-        .init("sequential_download", "Sequential download", .bool),
-        .init("stop_at_ratio", "Stop at ratio", .bool),
-        .init("stop_ratio", "Stop ratio threshold", .decimal),
-        .init("remove_at_ratio", "Remove at ratio", .bool),
-        .init("seed_mode", "Seed mode", .bool),
-        .init("super_seeding", "Super seeding", .bool)
+    static let optionGroups: [(title: String, fields: [InspectorScalar])] = [
+        (String(localized: "Speed limits"), [
+            .init("max_download_speed", "Download speed limit", .speedLimit),
+            .init("max_upload_speed", "Upload speed limit", .speedLimit)
+        ]),
+        (String(localized: "Connections"), [
+            .init("max_connections", "Connection limit", .limit),
+            .init("max_upload_slots", "Upload slot limit", .limit)
+        ]),
+        (String(localized: "Download behavior"), [
+            .init("sequential_download", "Sequential download", .bool),
+            .init("prioritize_first_last_pieces", "Prioritize first and last pieces", .bool, alias: "prioritize_first_last")
+        ]),
+        (String(localized: "Queue"), [
+            .init("auto_managed", "Auto-managed", .bool, alias: "is_auto_managed")
+        ]),
+        (String(localized: "Seeding"), [
+            .init("stop_at_ratio", "Stop at ratio", .bool),
+            .init("stop_ratio", "Stop ratio threshold", .decimal),
+            .init("remove_at_ratio", "Remove at ratio", .bool),
+            .init("super_seeding", "Super seeding", .bool),
+            .init("seed_mode", "Seed mode", .bool)
+        ])
     ]
+
+    static let options = optionGroups.flatMap { $0.fields }
 
     static let trackers: [InspectorScalar] = [
         .init("tracker", "Current tracker", .optionalText("None reported")),

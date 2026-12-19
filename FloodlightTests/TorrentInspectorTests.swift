@@ -48,6 +48,41 @@ final class TorrentInspectorTests: XCTestCase {
         XCTAssertEqual(missing.spokenValue, InspectorFormat.unavailable)
     }
 
+    func testOptionGroupsPreserveOrderKeysAliasesAndValues() {
+        let groups = TorrentInspectorContent.optionGroups
+        XCTAssertEqual(groups.map { $0.title }, [
+            String(localized: "Speed limits"), String(localized: "Connections"),
+            String(localized: "Download behavior"), String(localized: "Queue"), String(localized: "Seeding")
+        ])
+        XCTAssertEqual(groups.map { $0.fields.map(\.key) }, [
+            ["max_download_speed", "max_upload_speed"],
+            ["max_connections", "max_upload_slots"],
+            ["sequential_download", "prioritize_first_last_pieces"],
+            ["auto_managed"],
+            ["stop_at_ratio", "stop_ratio", "remove_at_ratio", "super_seeding", "seed_mode"]
+        ])
+        let fields = groups.flatMap { $0.fields }
+        let keys = fields.map(\.key)
+        XCTAssertEqual(Set(keys).count, keys.count)
+        XCTAssertEqual(TorrentInspectorContent.fields(for: .options).map(\.key), keys)
+        XCTAssertEqual(fields.compactMap(\.alias), ["prioritize_first_last", "is_auto_managed"])
+
+        let raw: [String: TorrentJSON] = [
+            "max_download_speed": .number(12.5), "max_upload_speed": .integer(-1),
+            "max_connections": .integer(-1),
+            "prioritize_first_last_pieces": .null, "prioritize_first_last": .bool(true),
+            "is_auto_managed": .bool(false),
+            "stop_at_ratio": .bool(false), "stop_ratio": .number(2.5), "remove_at_ratio": .bool(true)
+        ]
+        XCTAssertEqual(fields.map { $0.row(in: raw, metadata: .unknown).value }, [
+            "\(InspectorFormat.decimal(12.5)) KiB/s", "Unlimited",
+            "Unlimited", "Unavailable",
+            "Unavailable", "Yes",
+            "No",
+            "No", InspectorFormat.decimal(2.5), "Yes", "Unavailable", "Unavailable"
+        ])
+    }
+
     func testPendingMetadataAndAdditionalFieldsPreserveRawValues() {
         let plugin: TorrentJSON = .array([.null, .bool(false), .number(1.25), .object(["note": .string("raw")])])
         var raw = Dictionary(uniqueKeysWithValues: InspectorMetadata.keys.map { ($0, TorrentJSON.integer(0)) })

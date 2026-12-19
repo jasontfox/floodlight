@@ -18,7 +18,7 @@ struct TorrentInspectorMoreView: View {
     let storageControls: TorrentStorageControls
     let showOriginalName: () -> Void
 
-    private let sections: [InspectorSection] = [.metadata, .storage, .options, .pieces, .additional]
+    private let sections: [InspectorSection] = [.metadata, .storage, .trackers, .pieces, .additional]
 
     var body: some View {
         let palette = BrandPalette(scheme: scheme)
@@ -32,7 +32,7 @@ struct TorrentInspectorMoreView: View {
                         if !expanded {
                             if section == .additional {
                                 model.discover(section)
-                            } else if section == .metadata || section == .pieces {
+                            } else if section.refreshesWithMore {
                                 model.refresh(section)
                             }
                         }
@@ -99,11 +99,15 @@ struct TorrentInspectorSectionView: View {
                 if model.hasLoaded(section) {
                     InspectorFieldsView(fields: model.rows(section))
                 }
-            case .storage, .options:
+            case .storage:
                 loadStatus(.overview)
                 if model.hasLoaded(.overview) {
-                    let rows = model.rows(section)
-                    InspectorFieldsView(fields: section == .storage ? rows.filter { $0.id != "download_location" } : rows)
+                    InspectorFieldsView(fields: model.rows(section).filter { $0.id != "download_location" })
+                }
+            case .options:
+                loadStatus(.overview)
+                if model.hasLoaded(.overview) {
+                    optionGroups
                 }
             case .metadata:
                 if model.hasLoaded(.overview) {
@@ -197,6 +201,24 @@ struct TorrentInspectorSectionView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var optionGroups: some View {
+        let groups = TorrentInspectorContent.optionGroups
+        return VStack(alignment: .leading, spacing: 16) {
+            ForEach(groups.indices, id: \.self) { index in
+                let group = groups[index]
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(group.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.horizontal, 12)
+                        .accessibilityAddTraits(.isHeader)
+                    InspectorFieldsView(fields: model.rows(group.fields))
+                        .textSelection(.enabled)
+                }
+            }
+        }
     }
 
     private var trackerList: some View {
