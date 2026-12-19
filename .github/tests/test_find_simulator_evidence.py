@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from test_verify_simulator_evidence import (
-    CANDIDATE, HEAD, POLICY, ROOT, RUN, TREE, Fixture, zip_archive,
+    BASE, CANDIDATE, HEAD, POLICY, ROOT, RUN, TREE, Fixture, zip_archive,
 )
 
 
@@ -36,9 +36,10 @@ class FinderTests(unittest.TestCase):
         self.fixture.set_archive(zip_archive(json.dumps(self.fixture.manifest).encode()))
         self.client = self.fixture
         self.records = self.fixture.responses
+        self.records["branches/main"]["commit"]["sha"] = CANDIDATE
         self.records[f"git/commits/{HEAD}"] = {"sha": HEAD, "tree": {"sha": TREE}}
         self.records[CURRENT_PATH] = {
-            **self.fixture.run, "id": CURRENT, "event": "push", "head_branch": "develop",
+            **self.fixture.run, "id": CURRENT, "event": "workflow_dispatch", "head_branch": "main",
             "head_sha": CANDIDATE, "status": "in_progress", "conclusion": None,
         }
         self.records[HISTORY] = {"workflow_runs": [self.fixture.run]}
@@ -93,10 +94,22 @@ class FinderTests(unittest.TestCase):
         self.assert_reuse(self.invoke(RUN))
 
     def test_current_pr_uses_synthetic_merge_tree(self):
-        self.records[CURRENT_PATH].update(event="pull_request", head_sha=HEAD, head_branch="feature")
-        self.records[f"git/commits/{CANDIDATE}"]["parents"] = [{"sha": "8" * 40}, {"sha": HEAD}]
+        self.records[CURRENT_PATH].update(event="pull_request", head_sha=HEAD, head_branch=self.fixture.run["head_branch"])
+        self.records[f"git/commits/{CANDIDATE}"]["parents"] = [{"sha": BASE}, {"sha": HEAD}]
+        self.records["branches/main"]["commit"]["sha"] = BASE
         self.assert_reuse(self.invoke())
         self.assert_fresh(self.invoke(candidate=HEAD))
+
+    def test_policy_change_and_other_sources_require_fresh_tests(self):
+        self.records[f"git/trees/{TREE}?recursive=1"]["tree"].append({
+            "path": ".github/tests/new_test.py", "type": "blob", "mode": "100644", "sha": HEAD,
+        })
+        self.assert_fresh(self.invoke())
+        self.assert_explicit_rejected(self.invoke(RUN))
+        for event, branch in (("push", "main"), ("workflow_dispatch", "develop")):
+            with self.subTest(event=event, branch=branch):
+                self.records[CURRENT_PATH].update(event=event, head_branch=branch)
+                self.assert_fresh(self.invoke())
 
     def test_ineligible_current_candidate_and_local_policy_drift(self):
         self.assert_fresh(self.invoke(candidate=HEAD))
