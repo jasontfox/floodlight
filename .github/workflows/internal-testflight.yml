@@ -47,6 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test on iOS simulator
+        id: simulator
         env:
           TESTFLIGHT_XCODE_BUILD: "27B52"
           TESTFLIGHT_IOS_SDK: "27.2"
@@ -64,10 +65,31 @@ jobs:
             exit 1
           fi
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          printf 'simulator_id=%s\n' "$simulator_id" >> "$GITHUB_OUTPUT"
           # The simulator app needs a code signature to use Keychain.
           xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
             -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$RUNNER_TEMP/floodlight-simulator.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+      # Evidence is advisory while the verifier runs in shadow mode.
+      - name: Record simulator evidence
+        id: evidence
+        continue-on-error: true
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.simulator_id }}
+        run: |
+          python3 .github/scripts/simulator_evidence.py record --kind hosted --suite full \
+            --result "$RUNNER_TEMP/floodlight-simulator.xcresult" --simulator-id "$SIMULATOR_ID" \
+            --output "$RUNNER_TEMP/simulator-evidence.json"
+      - name: Upload simulator evidence
+        if: success() && steps.evidence.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator-evidence.json
+          retention-days: 30
+          if-no-files-found: error
 
   upload:
     name: Upload internal TestFlight build
