@@ -1,0 +1,17 @@
+# Protected main and intentional TestFlight delivery
+
+## Integration
+
+One short PR targets protected `main`. The read-only Internal TestFlight workflow exercises the synthetic PR merge tree. Its existing gate checks the result or requests fresh tests when proof cannot be reused. A small workflow on the protected default branch then verifies that completed PR attempt against the current PR and merge tree, without checking out candidate files. It publishes the required status to the exact PR head using the GitHub Actions app. Strict up-to-date branch protection checks the base again at merge. Keep merge commits and the existing ban on force pushes and branch deletion. Allow auto-merge after the required status succeeds.
+
+The protected workflow verifies the repository, originating workflow, owner, PR, attempt, actual simulator job and tested tree. It independently verifies fresh hosted evidence or finds successful matching proof for a reused run. Publish a failure for a rejected current candidate. Ignore stale events and unrelated workflows. Isolate `statuses: write` to this workflow and use the existing read-only test workflow for candidate execution. Evidence remains advisory for the owner-run Mac path.
+
+The solo owner explicitly approves a test or workflow policy change by putting the entire PR head SHA in a dedicated line of their PR description. Validate the author and exact current head from GitHub. Then use the protected verifier to check a fresh successful run against the revised policy. Report a changed head or absent acknowledgement as a rejection. For routine changes the protected workflow verifies against its own policy. Protect changes to the verifier, status workflow, signed release logic, and evidence policy using the same head-bound acknowledgement. GitHub Actions app attribution and the sole trusted writer remain part of the relative trust boundary.
+
+## Release
+
+Include version and What to Test in the PR when it will ship. Tag the exact verified merge commit with an annotated `vX.Y.Z` tag and dispatch the existing Internal TestFlight workflow from protected `main` against that exact current commit. Keep the same workflow identity and increasing build counter. Require the canonical owner and repository, protected ref, tagged version, notes, exact simulator gate, verified archive, and existing retry guard before upload. Recheck current `main` before reading signing secrets. Send a separate release dispatch after every versioned change that should reach testers.
+
+For the migration, use the existing PR gate and manually verify the fresh report and merge tree before the bootstrap merge. Keep the environment on `develop` for a signed-upload-disabled `main` trial via the dispatch dry-run input. Verify fresh PR evidence and the dry-run result before switching the exact environment branch to `main`. Pause uploads during the policy change. Enable the new protected status after it has reported on an exact PR head and before the next substantive PR. Leave `develop` as inactive history during the initial trial. On a failed cutover, pause upload, confirm whether Apple has accepted the build, and restore the previous environment and workflow through a protected revert where needed.
+
+Protect version tags against update and deletion. Remove merged feature and release branches only after verifying history and preserving any unmerged work. Continue physical iPhone delivery exclusively through internal TestFlight.
