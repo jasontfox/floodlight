@@ -15,10 +15,23 @@ Use `Unset` for missing fields and a fixed replacement for unexpected field valu
 
 ## Source and rendering
 
-Use existing job results and validated evidence outputs. Capture the fresh checkout tree on the simulator runner and expose the attempt-specific artifact upload outcome. The existing coverage step still enforces the current gate and produces signing authorization according to the current rules. A following step in that job uses the actual coverage step outcome. When selection requests a fresh run, the summary says no hosted result was reused and the selection log carries the detailed decision. When selection rejects the request, the summary points to the evidence job. Release-specific authorization and outcomes belong to the next increment.
+Use existing job results and validated evidence outputs. Capture the fresh checkout tree on the simulator runner and expose the attempt-specific artifact upload outcome. The existing coverage step still enforces the current gate and produces signing authorization according to the current rules. A following step uses `if: ${{ !cancelled() }}` so a normal gate failure still reaches the reporter. It reads the actual coverage step outcome. When selection requests a fresh run, the summary says no hosted result was reused and the selection log carries the detailed decision. When selection rejects the request, the summary points to the evidence job. Release-specific authorization and outcomes belong to the next increment.
 
 Render a bounded, typed allowlist. Accept fixed enum values, canonical public refs for the currently supported triggers, lowercase Git object IDs, and decimal run and attempt IDs. Build evidence links only from verified numeric identifiers and a canonical repository URL. Keep arbitrary ref text, branch names, dispatch text, exception messages, raw contexts, logs, and credentials out of the summary. Pass values as step environment fields. A summary write failure reports a warning and the gate’s original success or failure remains authoritative.
 
+## Alternatives
+
+| Approach | Consequence |
+| --- | --- |
+| Point readers to job logs | The existing condition and selection logs are useful for details. A reader still needs to open several jobs, and a skipped job may have no condition log. |
+| Add a dedicated reporting job | The summary can have a dedicated job name. It adds a runner and another dependency to runs that already use a Linux gate. |
+| Report in the existing Linux gate | The summary can use the same selection, simulator and coverage results the gate sees. This is the chosen approach. |
+
 ## Acceptance
 
-A fresh PR shows a running simulator and the actual result and tested tree after completion. A same-tree dry dispatch or PR shows the successful source run and attempt when selected, and the skipped simulator. A failed simulator or evidence selection shows a failed gate and its reason. A successful fresh run with missing artifact shows that later runs cannot reuse it. Compare summary values against GitHub job metadata and the evidence manifest, and exercise failures and invalid display values without intentionally failing a protected branch. [Workflow decision visibility theme](../../themes/workflow-decision-visibility.md)
+- A fresh PR shows the synthetic merge commit, fresh selection, simulator checkout tree, actual simulator success, and coverage pass. The fresh upload artifact and check metadata agree with the table.
+- A same-tree dry dispatch or PR shows the verified tested tree, exact source run and attempt link, skipped simulator, and coverage pass.
+- A simulator failure retains the checkout tree if available, records the simulator and coverage failures, and never describes the tests as passed. Failed evidence selection shows the missing selection as `Unset`, the simulator as skipped, and the coverage failure as the actual step outcome. The reporter runs after both failure cases.
+- A fresh run with successful tests distinguishes successful artifact upload, recorder failure with skipped upload, and upload failure. Only an uploaded artifact is described as reusable. The gate still passes on fresh successful tests in all three cases.
+- Malformed or missing enum values, refs, Git IDs, and provenance link inputs yield fixed labels and never raw Markdown. Test a PR-controlled ref with a newline or delimiter, and never emit a partial or user-supplied link. A reporting file write failure leaves the original coverage success or failure intact.
+- Compare sample live summaries against official job metadata and the manifest. Use offline workflow-step execution to exercise failure paths without failing a protected branch. [Workflow decision visibility theme](../../themes/workflow-decision-visibility.md)
