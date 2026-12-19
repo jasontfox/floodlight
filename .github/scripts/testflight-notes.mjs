@@ -172,18 +172,17 @@ async function upsertLocalization(request, buildPath, buildId, notes, log) {
     log('Verified saved en-US What to Test text.');
 }
 
-async function reportAvailability(request, appId, buildPath, buildId, log) {
+async function reportAvailability(request, buildPath, buildId, log) {
     const [detail, groups] = await Promise.allSettled([
         request('Build beta detail lookup', `${buildPath}/buildBetaDetail`, {
             query: { 'fields[buildBetaDetails]': 'internalBuildState' },
         }),
-        request('Internal beta group lookup', '/v1/betaGroups', {
+        request('Build beta group lookup', buildPath, {
             query: {
-                'filter[app]': appId,
-                'filter[builds]': buildId,
-                'filter[isInternalGroup]': 'true',
+                'fields[builds]': 'betaGroups',
+                include: 'betaGroups',
                 'fields[betaGroups]': 'isInternalGroup',
-                limit: '1',
+                'limit[betaGroups]': '50',
             },
         }),
     ]);
@@ -194,14 +193,40 @@ async function reportAvailability(request, appId, buildPath, buildId, log) {
     } else {
         log(`::warning::Internal TestFlight state could not be verified${statusSuffix(detail)}.`);
     }
-    const groupData = groups.value?.data;
-    if (Array.isArray(groupData) && groupData.some(group => group?.attributes?.isInternalGroup === true)) {
+    const hasInternalGroup = internalGroupAssociation(groups.value, buildId);
+    if (hasInternalGroup === true) {
         log('Internal TestFlight group association verified.');
-    } else if (Array.isArray(groupData) && groupData.length === 0 && !groups.value.links?.next) {
+    } else if (hasInternalGroup === false) {
         log('::warning::App Store Connect returned no explicit internal TestFlight group association for this build. Automatic distribution may still apply.');
     } else {
         log(`::warning::Internal TestFlight group association could not be verified${statusSuffix(groups)}.`);
     }
+}
+
+function internalGroupAssociation(response, buildId) {
+    const build = response?.data;
+    const relationship = build?.relationships?.betaGroups;
+    const references = relationship?.data;
+    if (build?.type !== 'builds' || build.id !== buildId || !Array.isArray(references)) {
+        return undefined;
+    }
+
+    const included = Array.isArray(response.included) ? response.included : [];
+    const flags = references.map(reference => {
+        if (reference?.type !== 'betaGroups' || typeof reference.id !== 'string' || !reference.id) {
+            return undefined;
+        }
+        const matches = included.filter(group => group?.type === 'betaGroups' && group.id === reference.id);
+        return matches.length === 1 ? matches[0].attributes?.isInternalGroup : undefined;
+    });
+    if (flags.includes(true)) {
+        return true;
+    }
+    if (!response.links?.next && !relationship.links?.next && references.length < 50 &&
+        !(relationship.meta?.paging?.total > references.length) && flags.every(flag => flag === false)) {
+        return false;
+    }
+    return undefined;
 }
 
 function statusSuffix(result) {
@@ -233,7 +258,7 @@ export async function publishNotes(
         }
         throw error;
     } finally {
-        await reportAvailability(request, appId, buildPath, buildId, log);
+        await reportAvailability(request, buildPath, buildId, log);
     }
 }
 
