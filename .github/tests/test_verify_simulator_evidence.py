@@ -68,7 +68,7 @@ class Fixture:
             "conclusion": "success",
             "event": event,
             "head_sha": HEAD,
-            "head_branch": "release/0.12.2" if event == "pull_request" else "develop",
+            "head_branch": "release/0.12.2" if event == "pull_request" else "main",
             "pull_requests": [],
         }
         self.job = {
@@ -91,6 +91,10 @@ class Fixture:
             "name": f"simulator-evidence-{ATTEMPT}",
             "expired": False,
             "created_at": "2026-12-19T12:14:00Z",
+            "workflow_run": {
+                "id": RUN, "head_sha": HEAD, "head_branch": self.run["head_branch"],
+                "repository_id": VERIFIER.REPOSITORY_ID, "head_repository_id": VERIFIER.REPOSITORY_ID,
+            },
         }
         self.manifest = {
             "schema": 1,
@@ -128,7 +132,7 @@ class Fixture:
             self.jobs_path: {"total_count": 1, "jobs": [self.job]},
             self.artifact_path: {"total_count": 1, "artifacts": [self.artifact]},
             self.pr_path: [pr],
-            "branches/develop": {"name": "develop", "protected": True},
+            "branches/main": {"name": "main", "protected": True, "commit": {"sha": BASE}},
             f"git/commits/{HEAD}": {"sha": HEAD, "tree": {"sha": TREE}},
             f"git/commits/{MERGE}": {
                 "sha": MERGE, "tree": {"sha": TREE}, "parents": [{"sha": BASE}, {"sha": HEAD}],
@@ -162,7 +166,7 @@ class Fixture:
 
 class VerifyEvidenceTests(unittest.TestCase):
     def test_reuses_identical_git_tree_for_distinct_commits(self):
-        for event in ("pull_request", "push", "workflow_dispatch"):
+        for event in ("pull_request", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assertEqual(Fixture(event).verify(), (TREE, ATTEMPT, JOB))
 
@@ -176,11 +180,20 @@ class VerifyEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(VERIFIER.Rejection, "tested tree"):
             fixture.verify()
 
-    def test_rejects_unprotected_develop(self):
-        fixture = Fixture("push")
-        fixture.responses["branches/develop"]["protected"] = False
+    def test_rejects_unprotected_main(self):
+        fixture = Fixture("workflow_dispatch")
+        fixture.responses["branches/main"]["protected"] = False
         with self.assertRaisesRegex(VERIFIER.Rejection, "not protected"):
             fixture.verify()
+
+    def test_rejects_push_run_and_other_base_branches(self):
+        with self.assertRaisesRegex(VERIFIER.Rejection, "main dispatch"):
+            Fixture("push").verify()
+        for branch in ("develop", "release/0.12.2"):
+            fixture = Fixture()
+            fixture.responses[fixture.pr_path][0]["base"]["ref"] = branch
+            with self.assertRaisesRegex(VERIFIER.Rejection, "owner PR to main"):
+                fixture.verify()
 
     def test_rejects_pr_with_wrong_merge_parent_order_or_head(self):
         fixture = Fixture()
@@ -253,7 +266,7 @@ class VerifyEvidenceTests(unittest.TestCase):
     def test_rejects_partial_rerun_reusing_older_job_or_artifact(self):
         fixture = Fixture()
         fixture.job["run_attempt"] = ATTEMPT - 1
-        with self.assertRaisesRegex(VERIFIER.Rejection, "successful simulator"):
+        with self.assertRaisesRegex(VERIFIER.Rejection, "job does not match"):
             fixture.verify()
         fixture = Fixture()
         fixture.artifact["name"] = f"simulator-evidence-{ATTEMPT - 1}"

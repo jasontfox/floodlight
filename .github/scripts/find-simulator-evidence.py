@@ -40,7 +40,7 @@ def eligible(run):
         and (run["head_repository"] or {}).get("id") == verifier.REPOSITORY_ID
         and run["actor"]["id"] == verifier.OWNER_ID and run["triggering_actor"]["id"] == verifier.OWNER_ID
         and (event == "pull_request" or (
-            event in ("push", "workflow_dispatch") and run["head_branch"] == "develop"
+            event == "workflow_dispatch" and run["head_branch"] == "main"
         ))
     )
 
@@ -51,16 +51,19 @@ def current_tree(api, current_id, candidate):
     head = current["head_sha"]
     verifier.require(verifier.git_id(head), "invalid current run head commit")
     commit = verifier.get_commit(api, candidate)
+    main = verifier.protected_main(api)
     if current["event"] == "pull_request":
+        verifier.require_owner_pr(api, current)
         parents = commit["parents"]
         verifier.require(
             candidate != head and isinstance(parents, list) and len(parents) == 2
             and verifier.git_id(parents[0]["sha"]) and parents[0]["sha"] != head
+            and parents[0]["sha"] == main["commit"]["sha"]
             and parents[1]["sha"] == head,
             "candidate is not a merge into the current PR head",
         )
     else:
-        verifier.require(candidate == head, "candidate does not match the current run head")
+        verifier.require(candidate == head == main["commit"]["sha"], "candidate does not match the current main tip")
     return commit["tree"]["sha"]
 
 
@@ -91,7 +94,9 @@ def matching_head(api, run, tree):
         return False
     head = run["head_sha"]
     verifier.require(verifier.git_id(head), "invalid source run head commit")
-    return verifier.get_commit(api, head)["tree"]["sha"] == tree
+    return verifier.get_commit(api, head)["tree"]["sha"] == tree and (
+        run["event"] != "pull_request" or len(verifier.owner_prs(api, run)) == 1
+    )
 
 
 def simulator_conclusion(api, listed):
@@ -105,20 +110,7 @@ def simulator_conclusion(api, listed):
         eligible(latest) and all(latest[key] == listed[key] for key in keys),
         "source run changed during selection",
     )
-    result = api(f"{path}/attempts/{attempt}/jobs?per_page=100")
-    jobs = result["jobs"]
-    verifier.require(
-        isinstance(jobs, list) and len(jobs) == result["total_count"],
-        "incomplete source attempt jobs",
-    )
-    matches = [job for job in jobs if job["name"] == SIMULATOR_JOB]
-    verifier.require(len(matches) == 1, "source attempt lacks a unique simulator job")
-    job = matches[0]
-    verifier.require(
-        verifier.positive_int(job["id"]) and job["run_id"] == identifier and job["run_attempt"] == attempt
-        and job["head_sha"] == latest["head_sha"] and job["status"] == "completed",
-        "source simulator job does not match the completed attempt",
-    )
+    job = verifier.attempt_job(verifier.attempt_jobs(api, latest), latest, SIMULATOR_JOB)
     conclusion = job["conclusion"]
     verifier.require(
         conclusion in ("success", "skipped"),

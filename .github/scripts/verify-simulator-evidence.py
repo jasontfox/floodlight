@@ -34,6 +34,7 @@ POLICY_PATHS = (
     ".github/testflight-simulator-cases.txt",
     "Floodlight.xcodeproj/xcshareddata/xcschemes/Floodlight.xcscheme",
 )
+POLICY_DIRECTORIES = (".github/workflows", ".github/scripts", ".github/tests")
 REQUIRED_STEPS = (
     "Test on iOS simulator",
     "Record simulator evidence",
@@ -180,7 +181,7 @@ def verified_run(api, run_id):
     return selected
 
 
-def simulator_job(api, run):
+def attempt_jobs(api, run):
     run_id = run["id"]
     attempt = run["run_attempt"]
     result = api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
@@ -189,14 +190,24 @@ def simulator_job(api, run):
         isinstance(jobs, list) and len(jobs) == result["total_count"],
         "GitHub returned incomplete attempt jobs",
     )
-    matches = [job for job in jobs if job["name"] == "iOS simulator tests"]
-    require(len(matches) == 1, "source attempt lacks a unique simulator job")
+    return jobs
+
+
+def attempt_job(jobs, run, name):
+    matches = [job for job in jobs if job["name"] == name]
+    require(len(matches) == 1, f"source attempt lacks a unique {name} job")
     job = matches[0]
     require(
-        positive_int(job["id"]) and job["run_id"] == run_id and job["run_attempt"] == attempt
-        and job["head_sha"] == run["head_sha"] and succeeded(job),
-        "source attempt did not run successful simulator tests",
+        positive_int(job["id"]) and job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
+        and job["head_sha"] == run["head_sha"] and job["status"] == "completed",
+        "source job does not match the completed attempt",
     )
+    return job
+
+
+def simulator_job(api, run):
+    job = attempt_job(attempt_jobs(api, run), run, "iOS simulator tests")
+    require(succeeded(job), "source attempt did not run successful simulator tests")
     require(isinstance(job["steps"], list), "GitHub returned invalid simulator steps")
     for name in REQUIRED_STEPS:
         steps = [step for step in job["steps"] if step["name"] == name]
@@ -216,8 +227,12 @@ def attempt_artifact(api, run, job):
     matches = [item for item in artifacts if item["name"] == f"simulator-evidence-{attempt}"]
     require(len(matches) == 1, "source attempt lacks a unique simulator artifact")
     artifact = matches[0]
+    origin = artifact["workflow_run"]
     require(
         positive_int(artifact["id"]) and artifact["expired"] is False
+        and origin["id"] == run_id and origin["head_sha"] == run["head_sha"]
+        and origin["head_branch"] == run["head_branch"]
+        and origin["repository_id"] == REPOSITORY_ID and origin["head_repository_id"] == REPOSITORY_ID
         and positive_int(artifact["size_in_bytes"]) and artifact["size_in_bytes"] <= ARTIFACT_LIMIT
         and isinstance(artifact["digest"], str)
         and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"]),
@@ -236,7 +251,7 @@ def get_commit(api, sha):
     return commit
 
 
-def require_owner_pr(api, run):
+def owner_prs(api, run):
     # Completed runs may omit their PR association, including after merge or
     # head branch deletion. GitHub can still identify PRs associated with HEAD.
     head_sha = run["head_sha"]
@@ -247,7 +262,7 @@ def require_owner_pr(api, run):
         if pull["head"]["sha"] == head_sha and pull["head"]["ref"] == run["head_branch"]
         and (pull["head"]["repo"] or {}).get("id") == REPOSITORY_ID
         and pull["base"]["repo"]["id"] == REPOSITORY_ID and pull["user"]["id"] == OWNER_ID
-        and (pull["base"]["ref"] in ("main", "develop") or pull["base"]["ref"].startswith("release/"))
+        and pull["base"]["ref"] == "main"
     ]
     # A head can be reused in multiple PRs. Prefer explicit run associations.
     associations = run["pull_requests"]
@@ -255,7 +270,19 @@ def require_owner_pr(api, run):
     if associations:
         numbers = {pull["number"] for pull in associations}
         matches = [pull for pull in matches if pull["number"] in numbers]
-    require(len(matches) == 1, "source run lacks a unique same-repository owner PR")
+    return matches
+
+
+def require_owner_pr(api, run):
+    matches = owner_prs(api, run)
+    require(len(matches) == 1, "source run lacks a unique same-repository owner PR to main")
+    return matches[0]
+
+
+def protected_main(api):
+    branch = api("branches/main")
+    require(branch["name"] == "main" and branch["protected"] is True, "main is not protected")
+    return branch
 
 
 def tested_tree(api, run, manifest):
@@ -275,11 +302,10 @@ def tested_tree(api, run, manifest):
         )
     else:
         require(
-            event in ("push", "workflow_dispatch") and run["head_branch"] == "develop" and sha == head,
-            "source is not an eligible develop run",
+            event == "workflow_dispatch" and run["head_branch"] == "main" and sha == head,
+            "source is not an eligible main dispatch",
         )
-        branch = api("branches/develop")
-        require(branch["name"] == "develop" and branch["protected"] is True, "develop is not protected")
+        protected_main(api)
     tree = tested["tree"]["sha"]
     require(tree == manifest["tree"], "manifest does not match the GitHub tested tree")
     return tree
@@ -294,18 +320,22 @@ def policy_blobs(api, tree):
     policies = {}
     for entry in record["tree"]:
         path = entry["path"]
-        if path in POLICY_PATHS:
+        if path in POLICY_PATHS or path == "scripts/test-simulator-on-mac.sh" or any(
+            path == directory or path.startswith(directory + "/") for directory in POLICY_DIRECTORIES
+        ):
             require(
-                path not in policies and entry["type"] == "blob"
-                and entry["mode"] in ("100644", "100755") and git_id(entry["sha"]),
-                "GitHub returned an invalid policy blob",
+                path not in policies and git_id(entry["sha"])
+                and (entry["type"], entry["mode"]) in (
+                    ("blob", "100644"), ("blob", "100755"), ("blob", "120000"),
+                    ("tree", "040000"), ("commit", "160000"),
+                ),
+                "GitHub returned an invalid policy entry",
             )
-            policies[path] = entry["sha"]
-    require(policies.keys() == set(POLICY_PATHS), "a required test policy file is missing")
+            policies[path] = (entry["type"], entry["mode"], entry["sha"])
     return policies
 
 
-def verify(client, run_id, candidate, policy_commit, repo_root, report=lambda _: None):
+def verify(client, run_id, candidate, policy_commit, repo_root, report=lambda _: None, *, exact_commit=False):
     require(positive_int(run_id) and git_id(candidate) and git_id(policy_commit), "invalid verifier inputs")
     api = client.api
     run = verified_run(api, run_id)
@@ -327,17 +357,23 @@ def verify(client, run_id, candidate, policy_commit, repo_root, report=lambda _:
         and manifest["run_attempt"] == attempt,
         "manifest does not describe this hosted simulator attempt",
     )
+    require(not exact_commit or manifest["commit"] == candidate, "manifest does not name the current PR merge")
     tree = tested_tree(api, run, manifest)
     report(f"Tested Git tree {tree}")
     candidate_tree = get_commit(api, candidate)["tree"]["sha"]
     require(tree == candidate_tree, "candidate and tested Git trees differ")
     policy_tree = get_commit(api, policy_commit)["tree"]["sha"]
-    require(
-        policy_blobs(api, tree) == policy_blobs(api, policy_tree),
-        "tested policy differs from the protected test policy",
-    )
+    tested_policy = policy_blobs(api, tree)
+    require(all(
+        path in tested_policy and tested_policy[path][:2] in (("blob", "100644"), ("blob", "100755"))
+        for path in POLICY_PATHS
+    ), "a required test policy file is missing or invalid")
+    require(tested_policy == policy_blobs(api, policy_tree), "tested policy differs from the protected test policy")
     final_run = verified_run(api, run_id)
-    require(final_run["run_attempt"] == attempt, "a newer source attempt replaced the verified attempt")
+    require(
+        all(final_run[key] == run[key] for key in ("run_attempt", "head_sha", "head_branch", "event")),
+        "a newer source attempt replaced the verified attempt",
+    )
     return tree, attempt, job["id"]
 
 
