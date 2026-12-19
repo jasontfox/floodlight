@@ -33,8 +33,9 @@ class Candidate(Fixture):
         self.publish = Mock()
         self.pull = self.responses[self.pr_path][0]
         self.pull.update(
-            state="open", merge_commit_sha=MERGE, body=None, created_at="2026-12-19T11:00:00Z",
+            state="open", body=None, created_at="2026-12-19T11:00:00Z",
         )
+        self.merge_ref = {"ref": f"refs/pull/{self.pull['number']}/merge", "object": {"type": "commit", "sha": MERGE}}
         self.gate = {
             **self.job, "name": "Simulator gate", "id": self.job["id"] + 1,
         }
@@ -43,6 +44,7 @@ class Candidate(Fixture):
             self.attempt_path: {**self.run, "created_at": "2026-12-19T11:59:00Z"},
             self.jobs_path: {"total_count": 2, "jobs": [self.job, self.gate]},
             f"pulls/{self.pull['number']}": self.pull,
+            f"git/ref/pull/{self.pull['number']}/merge": self.merge_ref,
             f"git/commits/{BASE}": {"sha": BASE, "tree": {"sha": POLICY_TREE}},
             LATEST: {"total_count": 1, "workflow_runs": [self.run]},
         })
@@ -101,6 +103,19 @@ class ProtectedStatusTests(unittest.TestCase):
 
     def test_fresh_proof_publishes_exact_head(self):
         self.assert_status(Candidate(), "success")
+
+    def test_wrong_merge_ref_type_or_sha_cannot_publish(self):
+        for edit in (
+            lambda ref: ref.update(ref="refs/pull/999/merge"),
+            lambda ref: ref["object"].update(type="tag"),
+            lambda ref: ref["object"].update(sha="invalid"),
+        ):
+            with self.subTest(edit=edit):
+                candidate = Candidate()
+                edit(candidate.merge_ref)
+                with self.assertRaisesRegex(PUBLISHER.verifier.Rejection, "invalid pull request merge ref"):
+                    candidate.run_publisher()
+                candidate.publish.assert_not_called()
 
     def test_status_post_is_bound_to_head_context_and_publisher_run(self):
         with patch.object(PUBLISHER.subprocess, "run") as post:
