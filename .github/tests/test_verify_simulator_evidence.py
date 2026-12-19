@@ -170,6 +170,25 @@ class VerifyEvidenceTests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertEqual(Fixture(event).verify(), (TREE, ATTEMPT, JOB))
 
+    def test_documentation_only_compares_old_and_new_entries(self):
+        for kind, mode, expected in (
+            ("blob", "100644", True),
+            ("blob", "100755", False),
+            ("blob", "120000", False),
+            ("commit", "160000", False),
+        ):
+            with self.subTest(kind=kind, mode=mode):
+                fixture = Fixture()
+                fixture.responses[f"git/trees/{POLICY_TREE}?recursive=1"]["tree"].extend([
+                    {"path": "docs", "type": "tree", "mode": "040000", "sha": BASE},
+                    {"path": "docs/guide.md", "type": kind, "mode": mode, "sha": BASE},
+                ])
+                fixture.responses[f"git/trees/{TREE}?recursive=1"]["tree"].extend([
+                    {"path": "docs", "type": "tree", "mode": "040000", "sha": HEAD},
+                    {"path": "docs/guide.md", "type": "blob", "mode": "100644", "sha": HEAD},
+                ])
+                self.assertEqual(VERIFIER.documentation_only(fixture.api, POLICY_TREE, TREE), expected)
+
     def test_rejects_different_or_misreported_tree(self):
         fixture = Fixture()
         fixture.responses[f"git/commits/{CANDIDATE}"]["tree"]["sha"] = BASE

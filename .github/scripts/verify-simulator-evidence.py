@@ -40,6 +40,12 @@ REQUIRED_STEPS = (
     "Record simulator evidence",
     "Upload simulator evidence",
 )
+ROOT_DOCUMENTS = frozenset({"README.md", "DESIGN.md", "CONTRIBUTING.md", "concepts_brief.md"})
+DOCUMENTATION_STEP_PREFIX = "Accept documentation-only merge "
+TREE_TYPES = {
+    ("blob", "100644"), ("blob", "100755"), ("blob", "120000"),
+    ("tree", "040000"), ("commit", "160000"),
+}
 ARTIFACT_LIMIT = 64 * 1024
 MANIFEST_NAME = "simulator-evidence.json"
 GITHUB_API = "https://api.github.com"
@@ -285,6 +291,23 @@ def protected_main(api):
     return branch
 
 
+def current_pr_merge(api, number, base, head):
+    if base == head or protected_main(api)["commit"]["sha"] != base:
+        return None
+    ref = f"pull/{number}/merge"
+    record = api(f"git/ref/{ref}")
+    target = record["object"]
+    merge = target["sha"]
+    require(
+        record["ref"] == f"refs/{ref}" and target["type"] == "commit" and git_id(merge),
+        "GitHub returned an invalid pull request merge ref",
+    )
+    commit = get_commit(api, merge)
+    if merge in (base, head) or [parent["sha"] for parent in commit["parents"]] != [base, head]:
+        return None
+    return commit
+
+
 def tested_tree(api, run, manifest):
     head = run["head_sha"]
     event = run["event"]
@@ -311,24 +334,64 @@ def tested_tree(api, run, manifest):
     return tree
 
 
-def policy_blobs(api, tree):
+def recursive_tree(api, tree):
     record = api(f"git/trees/{tree}?recursive=1")
     require(
         record["sha"] == tree and record["truncated"] is False and isinstance(record["tree"], list),
-        "GitHub returned an incomplete policy tree",
+        "GitHub returned an incomplete Git tree",
     )
+    return record["tree"]
+
+
+def documentation_entries(api, tree):
+    entries = {}
+    for entry in recursive_tree(api, tree):
+        path = entry["path"]
+        kind = (entry["type"], entry["mode"])
+        digest = entry["sha"]
+        require(
+            isinstance(path, str) and all(part not in ("", ".", "..") for part in path.split("/"))
+            and path not in entries and kind in TREE_TYPES and git_id(digest),
+            "GitHub returned an invalid Git tree entry",
+        )
+        # Directory hashes change with their descendants. Compare directory paths and types,
+        # and include blob hashes to detect content changes.
+        entries[path] = (*kind, None if kind == ("tree", "040000") else digest)
+    return entries
+
+
+def documentation_only(api, base_tree, merge_tree):
+    if base_tree == merge_tree:
+        return False
+    base = documentation_entries(api, base_tree)
+    merge = documentation_entries(api, merge_tree)
+    changed = {path for path in base.keys() | merge.keys() if base.get(path) != merge.get(path)}
+    regular = ("blob", "100644")
+    directory = ("tree", "040000")
+    document_changed = False
+    for path in changed:
+        for entry in (base.get(path), merge.get(path)):
+            if entry is None:
+                continue
+            if entry[:2] == regular and (path in ROOT_DOCUMENTS or path.startswith("docs/")):
+                document_changed = True
+                continue
+            if entry[:2] == directory and (path == "docs" or path.startswith("docs/")):
+                continue
+            return False
+    return document_changed
+
+
+def policy_blobs(api, tree):
     policies = {}
-    for entry in record["tree"]:
+    for entry in recursive_tree(api, tree):
         path = entry["path"]
         if path in POLICY_PATHS or path == "scripts/test-simulator-on-mac.sh" or any(
             path == directory or path.startswith(directory + "/") for directory in POLICY_DIRECTORIES
         ):
             require(
                 path not in policies and git_id(entry["sha"])
-                and (entry["type"], entry["mode"]) in (
-                    ("blob", "100644"), ("blob", "100755"), ("blob", "120000"),
-                    ("tree", "040000"), ("commit", "160000"),
-                ),
+                and (entry["type"], entry["mode"]) in TREE_TYPES,
                 "GitHub returned an invalid policy entry",
             )
             policies[path] = (entry["type"], entry["mode"], entry["sha"])

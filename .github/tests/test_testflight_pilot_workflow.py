@@ -79,6 +79,22 @@ class PilotWorkflowTests(unittest.TestCase):
                     self.assertEqual(run.returncode, 1)
                     self.assertEqual(output, "")
 
+    def test_documentation_only_gate_accepts_pull_requests_without_authorizing_upload(self):
+        script = step_script("gate", "Require simulator coverage")
+        self.assertIn("name: Accept documentation-only merge ${{ github.sha }}", JOBS["gate"])
+        for event, authorized, expected in (
+            ("pull_request", "", 0),
+            ("pull_request", "true", 1),
+            ("workflow_dispatch", "", 1),
+        ):
+            with self.subTest(event=event, authorized=authorized):
+                run, output, _ = run_step(
+                    script, EVIDENCE_RESULT="success", DECISION="documentation-only", TEST_RESULT="skipped",
+                    AUTHORIZED=authorized, GITHUB_EVENT_NAME=event,
+                )
+                self.assertEqual(run.returncode, expected)
+                self.assertEqual(output, "")
+
     def test_ordinary_fresh_checks_do_not_authorize_upload(self):
         script = step_script("gate", "Require simulator coverage")
         run, output, _ = run_step(
@@ -248,6 +264,14 @@ class SimulatorSummaryTests(unittest.TestCase):
             "Coverage gate": "success",
             "Coverage reason": "Coverage requirements met.",
         })
+
+    def test_documentation_summary_explains_skipped_simulator(self):
+        rows = self.render(DECISION="documentation-only", TEST_RESULT="skipped")
+        self.assertEqual(rows["Evidence selection"], "documentation-only")
+        self.assertIn("Only documentation changed", rows["Selection reason"])
+        self.assertEqual(rows["Simulator job"], "skipped")
+        self.assertEqual(rows["Reused source"], "Unset")
+        self.assertIn("Simulator tests skipped", rows["Coverage reason"])
 
     def test_reused_dispatch_summary(self):
         rows = self.render(

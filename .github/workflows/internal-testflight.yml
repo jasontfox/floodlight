@@ -191,6 +191,12 @@ jobs:
           case "$EVIDENCE_RESULT:$DECISION:$TEST_RESULT" in
             success:fresh:success|success:reuse:skipped)
               ;;
+            success:documentation-only:skipped)
+              if [[ "$GITHUB_EVENT_NAME" != 'pull_request' || -n "$AUTHORIZED" ]]; then
+                echo "::error::The documentation-only exemption applies only to pull requests."
+                exit 1
+              fi
+              ;;
             *)
               echo "::error::Unexpected simulator coverage: $EVIDENCE_RESULT/$DECISION/$TEST_RESULT"
               exit 1
@@ -199,6 +205,9 @@ jobs:
           if [[ "$AUTHORIZED" == 'true' ]]; then
             echo 'authorized=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Accept documentation-only merge ${{ github.sha }}
+        if: github.event_name == 'pull_request' && needs.evidence.outputs.decision == 'documentation-only'
+        run: 'true'
       - name: Write simulator decision summary
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -238,7 +247,7 @@ jobs:
           pr_base="$(summary_value "$PR_BASE" 'main')"
           ref_protected="$(summary_value "$REF_PROTECTED" 'true|false')"
           candidate_sha="$(summary_value "$CANDIDATE_SHA" "$object_id_pattern")"
-          decision="$(summary_value "$DECISION" 'fresh|reuse')"
+          decision="$(summary_value "$DECISION" 'fresh|reuse|documentation-only')"
           evidence_result="$(summary_value "$EVIDENCE_RESULT" "$status_pattern")"
           test_result="$(summary_value "$TEST_RESULT" "$status_pattern")"
           coverage_result="$(summary_value "$COVERAGE_RESULT" "$status_pattern")"
@@ -249,6 +258,9 @@ jobs:
           artifact_record_result=Unset
           artifact_upload_result=Unset
           case "$decision" in
+            documentation-only)
+              selection_reason='Only documentation changed in the verified PR merge.'
+              ;;
             fresh)
               selection_reason='No prior hosted result was reused.'
               checkout_tree="$(summary_value "$FRESH_TREE" "$object_id_pattern")"
@@ -272,6 +284,7 @@ jobs:
           esac
 
           case "$coverage_result:$evidence_result:$decision:$test_result" in
+            success:*:documentation-only:skipped) coverage_reason='Simulator tests skipped for the documentation-only PR.' ;;
             success:*) coverage_reason='Coverage requirements met.' ;;
             failure:failure:*) coverage_reason='Evidence selection did not succeed.' ;;
             failure:*:fresh:failure) coverage_reason='Simulator tests did not succeed.' ;;

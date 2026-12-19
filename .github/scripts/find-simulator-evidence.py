@@ -3,6 +3,7 @@
 import argparse
 from http.client import HTTPException
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -43,6 +44,40 @@ def eligible(run):
             event == "workflow_dispatch" and run["head_branch"] == "main"
         ))
     )
+
+
+def documentation_exemption(api, current_id, attempt, candidate, policy_commit, event_ref, payload):
+    pull = payload["pull_request"]
+    number = payload["number"]
+    base = pull["base"]
+    head = pull["head"]
+    verifier.require(
+        verifier.positive_int(number) and pull["number"] == number
+        and event_ref == f"refs/pull/{number}/merge"
+        and payload["repository"]["id"] == verifier.REPOSITORY_ID and pull["state"] == "open"
+        and base["repo"]["id"] == verifier.REPOSITORY_ID and base["ref"] == "main"
+        and base["sha"] == policy_commit and verifier.git_id(head["sha"])
+        and verifier.positive_int(head["repo"]["id"]),
+        "Pull request event does not match the protected base or merge ref",
+    )
+    path = f"actions/runs/{current_id}"
+    for run in (api(path), api(f"{path}/attempts/{attempt}")):
+        verifier.require(
+            run["id"] == current_id and run["run_attempt"] == attempt
+            and run["event"] == "pull_request"
+            and run["workflow_id"] == verifier.WORKFLOW_ID and run["path"] == verifier.WORKFLOW_PATH
+            and run["repository"]["id"] == verifier.REPOSITORY_ID
+            and run["head_repository"]["id"] == head["repo"]["id"]
+            and run["head_sha"] == head["sha"] and run["head_branch"] == head["ref"],
+            "Current attempt does not match the pull request event",
+        )
+    commit = verifier.current_pr_merge(api, number, policy_commit, head["sha"])
+    verifier.require(
+        commit is not None and commit["sha"] == candidate,
+        "Current pull request merge does not match the workflow event",
+    )
+    base_commit = verifier.get_commit(api, policy_commit)
+    return verifier.documentation_only(api, base_commit["tree"]["sha"], commit["tree"]["sha"])
 
 
 def current_tree(api, current_id, candidate):
@@ -182,7 +217,23 @@ def main(argv=None):
             ["git", "rev-parse", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL, timeout=15, text=True
         ).strip()
         verifier.require(head == args.policy_commit, "policy commit does not match the finder checkout")
-        selected = select(verifier.GitHub(), current_id, args.candidate, args.policy_commit, source_id, ROOT)
+        client = verifier.GitHub()
+        exempt = False
+        if (
+            not explicit and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        ):
+            try:
+                with Path(os.environ["GITHUB_EVENT_PATH"]).open(encoding="utf-8") as event_file:
+                    payload = json.load(event_file)
+                exempt = documentation_exemption(
+                    client.api, current_id, run_id(os.environ["GITHUB_RUN_ATTEMPT"]),
+                    args.candidate, args.policy_commit, os.environ["GITHUB_REF"], payload,
+                )
+            except LOOKUP_ERRORS:
+                print("Could not verify the documentation-only exemption. Checking simulator evidence.")
+        if not exempt:
+            selected = select(client, current_id, args.candidate, args.policy_commit, source_id, ROOT)
     except LOOKUP_ERRORS as error:
         reason = str(error) if isinstance(error, verifier.Rejection) else "unavailable or malformed GitHub evidence"
         if explicit:
@@ -191,9 +242,13 @@ def main(argv=None):
         print(f"Run fresh simulator tests. {reason}")
         output = "decision=fresh\n"
     else:
-        identifier, attempt, tree = selected
-        print(f"Reuse hosted simulator evidence from {verifier.RUN_URL}{identifier}/attempts/{attempt} for {tree}.")
-        output = f"source_run={identifier}\nsource_attempt={attempt}\ntested_tree={tree}\ndecision=reuse\n"
+        if exempt:
+            print("Only documentation changed in the current PR merge. Simulator tests are exempt.")
+            output = "decision=documentation-only\n"
+        else:
+            identifier, attempt, tree = selected
+            print(f"Reuse hosted simulator evidence from {verifier.RUN_URL}{identifier}/attempts/{attempt} for {tree}.")
+            output = f"source_run={identifier}\nsource_attempt={attempt}\ntested_tree={tree}\ndecision=reuse\n"
 
     try:
         with args.output.open("a", encoding="utf-8") as handle:
