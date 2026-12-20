@@ -8,8 +8,18 @@ final class TorrentOptionDraft {
         let option: TorrentOption
         let baseline: TorrentJSON
         let value: TorrentJSON
+        fileprivate let confirmed: TorrentJSON
+        fileprivate let draftID: UUID
 
         var id: TorrentOption { option }
+    }
+
+    struct RatioRemovalProposal: Identifiable {
+        let id = UUID()
+        let rule: TorrentRatioRule
+        fileprivate let confirmed: TorrentJSON
+        fileprivate let edit: TorrentOptionEdit
+        fileprivate let resolvesConflict: Bool
     }
 
     let endpoint: URL
@@ -24,6 +34,8 @@ final class TorrentOptionDraft {
     private(set) var isRefreshing = false
     private(set) var isInvalidated = false
     private(set) var mayHaveApplied = false
+    private(set) var ratioRemovalProposal: RatioRemovalProposal?
+    private let id = UUID()
     private var recovery: [TorrentOption: TorrentOptionEdit] = [:]
 
     init(endpoint: URL, profileRevision: Int, hash: String) {
@@ -39,29 +51,49 @@ final class TorrentOptionDraft {
         mayHaveApplied && recovery[option] != nil
     }
     var canSave: Bool {
-        hasEdits && conflicts.isEmpty && !requiresRefresh && canEdit
+        hasEdits && conflicts.isEmpty && canReviewConflicts
     }
 
-    private var canEdit: Bool {
-        !isSaving && !isRefreshing && !isInvalidated && capabilityMessage == nil
+    var canReviewConflicts: Bool {
+        !isSaving && !isRefreshing && !isInvalidated && !requiresRefresh
+            && capabilityMessage == nil && ratioRemovalProposal == nil
     }
 
     func beginEdit(_ option: TorrentOption, confirmed: TorrentJSON) -> Editor? {
-        guard canEdit, !requiresRefresh, conflicts[option] == nil,
+        guard canReviewConflicts, conflicts[option] == nil,
               let confirmed = option.value(from: confirmed) else { return nil }
         let edit = edits[option]
-        return Editor(option: option, baseline: edit?.baseline ?? confirmed, value: edit?.desired ?? confirmed)
+        return Editor(option: option, baseline: edit?.baseline ?? confirmed, value: edit?.desired ?? confirmed,
+                      confirmed: confirmed, draftID: id)
     }
 
-    func stage(_ desired: TorrentJSON, from editor: Editor, confirmed: TorrentJSON?) {
+    @discardableResult
+    func stage(_ desired: TorrentJSON, from editor: Editor, confirmed: TorrentJSON?) -> RatioRemovalProposal? {
         let option = editor.option
-        guard canEdit, !requiresRefresh, conflicts[option] == nil,
-              let desired = option.value(from: desired), desired != .integer(0) else { return }
+        guard canReviewConflicts, conflicts[option] == nil, editor.draftID == id,
+              let desired = option.value(from: desired), desired != .integer(0) else { return nil }
         let current = confirmed.flatMap { option.value(from: $0) }
-        if desired == current {
+        if option == .ratioRule {
+            guard let current, current == editor.confirmed,
+                  (edits[option]?.desired ?? current) == editor.value,
+                  (edits[option]?.baseline ?? current) == editor.baseline,
+                  let baseline = TorrentRatioRule(value: editor.baseline),
+                  let proposed = TorrentRatioRule(value: desired) else { return nil }
+            let rule = proposed.enabled
+                ? proposed
+                : TorrentRatioRule(enabled: false, target: baseline.target, remove: baseline.remove)
+            if rule.value == editor.value { return nil }
+            return proposeRatioRule(rule, baseline: editor.baseline, confirmed: current, resolvesConflict: false)
+        }
+        setEdit(option, desired: desired, baseline: editor.baseline, confirmed: current)
+        return nil
+    }
+
+    private func setEdit(_ option: TorrentOption, desired: TorrentJSON, baseline: TorrentJSON, confirmed: TorrentJSON?) {
+        if desired == confirmed {
             edits[option] = nil
         } else {
-            edits[option] = TorrentOptionEdit(baseline: editor.baseline, desired: desired)
+            edits[option] = TorrentOptionEdit(baseline: baseline, desired: desired)
         }
         feedback = nil
     }
@@ -75,6 +107,10 @@ final class TorrentOptionDraft {
 
     func finish(_ result: TorrentOptionResult) {
         guard isSaving, !isInvalidated else { return }
+        if case .removedAfterSubmission = result {
+            invalidate()
+            return
+        }
         isSaving = false
         switch result {
         case .conflict(let values):
@@ -115,23 +151,61 @@ final class TorrentOptionDraft {
             mayHaveApplied = true
             recovery = edits
             feedback = reason
-        case .removed:
+        case .removed, .removedAfterSubmission:
             invalidate()
         }
     }
 
-    func keepEdit(_ option: TorrentOption) {
-        guard let value = conflicts.removeValue(forKey: option), let edit = edits[option] else { return }
+    @discardableResult
+    func keepEdit(_ option: TorrentOption) -> RatioRemovalProposal? {
+        guard canReviewConflicts, let value = conflicts[option], let edit = edits[option] else { return nil }
+        if option == .ratioRule, let rule = TorrentRatioRule(value: edit.desired) {
+            return proposeRatioRule(rule, baseline: value, confirmed: value, resolvesConflict: true)
+        }
+        conflicts[option] = nil
         edits[option] = TorrentOptionEdit(baseline: value, desired: edit.desired)
+        return nil
+    }
+
+    private func proposeRatioRule(
+        _ rule: TorrentRatioRule, baseline: TorrentJSON, confirmed: TorrentJSON, resolvesConflict: Bool
+    ) -> RatioRemovalProposal? {
+        if rule.enabled && rule.remove && rule.value != confirmed {
+            let proposal = RatioRemovalProposal(
+                rule: rule, confirmed: confirmed, edit: .init(baseline: baseline, desired: rule.value),
+                resolvesConflict: resolvesConflict
+            )
+            ratioRemovalProposal = proposal
+            return proposal
+        }
+        if resolvesConflict { conflicts[.ratioRule] = nil }
+        setEdit(.ratioRule, desired: rule.value, baseline: baseline, confirmed: confirmed)
+        return nil
+    }
+
+    func confirmRatioRemoval(_ proposal: RatioRemovalProposal, confirmed: TorrentJSON?) {
+        guard ratioRemovalProposal?.id == proposal.id else { return }
+        ratioRemovalProposal = nil
+        guard canReviewConflicts, confirmed == proposal.confirmed else { return }
+        if proposal.resolvesConflict {
+            guard conflicts[.ratioRule] == proposal.confirmed else { return }
+            conflicts[.ratioRule] = nil
+        }
+        setEdit(.ratioRule, desired: proposal.edit.desired, baseline: proposal.edit.baseline, confirmed: confirmed)
+    }
+
+    func cancelRatioRemoval(_ proposal: RatioRemovalProposal) {
+        if ratioRemovalProposal?.id == proposal.id { ratioRemovalProposal = nil }
     }
 
     func useServerValue(_ option: TorrentOption) {
-        guard conflicts.removeValue(forKey: option) != nil else { return }
+        guard canReviewConflicts, conflicts.removeValue(forKey: option) != nil else { return }
         edits[option] = nil
     }
 
     func discard() {
         guard !isSaving else { return }
+        ratioRemovalProposal = nil
         edits.removeAll()
         conflicts.removeAll()
         if !mayHaveApplied { recovery.removeAll() }
@@ -201,6 +275,6 @@ final class TorrentOptionDraft {
 
     private func confirmedValue(for option: TorrentOption, in values: [String: TorrentJSON]) -> TorrentJSON? {
         guard option.dependencySatisfied(in: values) else { return nil }
-        return values[option.rawValue].flatMap { option.value(from: $0) }
+        return option.reported(in: values)
     }
 }

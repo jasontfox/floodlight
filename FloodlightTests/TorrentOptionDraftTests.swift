@@ -172,6 +172,93 @@ final class TorrentOptionDraftTests: XCTestCase {
         XCTAssertNotNil(replacement.beginEdit(.uploadSlots, confirmed: .integer(4)))
     }
 
+    func testDormantRemoveNeedsConfirmationAndCancelPreservesPriorDraft() throws {
+        let draft = try makeDraft()
+        let dormant = TorrentRatioRule(enabled: false, target: 2, remove: true)
+        let enabled = TorrentRatioRule(enabled: true, target: 2, remove: true)
+        try stage(.superSeeding, baseline: .bool(false), desired: .bool(true), in: draft)
+        let editor = try XCTUnwrap(draft.beginEdit(.ratioRule, confirmed: dormant.value))
+        let proposal = try XCTUnwrap(draft.stage(enabled.value, from: editor, confirmed: dormant.value))
+        XCTAssertEqual(proposal.rule, enabled)
+        XCTAssertNil(draft.edits[.ratioRule])
+        draft.cancelRatioRemoval(proposal)
+        draft.confirmRatioRemoval(proposal, confirmed: dormant.value)
+        XCTAssertEqual(draft.edits.keys.sorted { $0.rawValue < $1.rawValue }, [.superSeeding])
+
+        let renewed = try XCTUnwrap(draft.stage(enabled.value, from: editor, confirmed: dormant.value))
+        draft.confirmRatioRemoval(renewed, confirmed: dormant.value)
+        XCTAssertEqual(draft.edits[.ratioRule], .init(baseline: dormant.value, desired: enabled.value))
+
+        let changed = TorrentRatioRule(enabled: true, target: 3, remove: true)
+        let reopened = try XCTUnwrap(draft.beginEdit(.ratioRule, confirmed: dormant.value))
+        let changeProposal = try XCTUnwrap(draft.stage(changed.value, from: reopened, confirmed: dormant.value))
+        draft.cancelRatioRemoval(changeProposal)
+        XCTAssertEqual(draft.edits[.ratioRule]?.desired, enabled.value)
+    }
+
+    func testDisablingRatioRuleRestoresDormantTargetAndAction() throws {
+        let draft = try makeDraft()
+        let baseline = TorrentRatioRule(enabled: true, target: 2, remove: true)
+        let edited = TorrentRatioRule(enabled: true, target: 3, remove: false)
+        let expected = TorrentRatioRule(enabled: false, target: 2, remove: true)
+        try stage(.ratioRule, baseline: baseline.value, desired: edited.value, in: draft)
+        let editor = try XCTUnwrap(draft.beginEdit(.ratioRule, confirmed: baseline.value))
+        let disabled = TorrentRatioRule(enabled: false, target: edited.target, remove: edited.remove)
+        XCTAssertNil(draft.stage(disabled.value, from: editor, confirmed: baseline.value))
+        XCTAssertEqual(draft.edits[.ratioRule], .init(baseline: baseline.value, desired: expected.value))
+    }
+
+    func testPartialRatioReadbackBlocksReplayAndConflictChoicesKeepWholeTuple() throws {
+        let draft = try makeDraft()
+        let baseline = TorrentRatioRule(enabled: false, target: 2, remove: true)
+        let desired = TorrentRatioRule(enabled: true, target: 2, remove: true)
+        let current = TorrentRatioRule(enabled: false, target: 3, remove: true)
+        let editor = try XCTUnwrap(draft.beginEdit(.ratioRule, confirmed: baseline.value))
+        let proposal = try XCTUnwrap(draft.stage(desired.value, from: editor, confirmed: baseline.value))
+        draft.confirmRatioRemoval(proposal, confirmed: baseline.value)
+        try stage(.connections, baseline: .integer(10), desired: .integer(20), in: draft)
+        XCTAssertNotNil(draft.startSaving())
+
+        draft.finish(.verified(["stop_at_ratio": .bool(true), "remove_at_ratio": .bool(true),
+                                "max_connections": .integer(20)], rejection: nil))
+        XCTAssertNil(draft.edits[.connections])
+        XCTAssertEqual(draft.edits[.ratioRule]?.desired, desired.value)
+        XCTAssertTrue(draft.requiresRefresh)
+        XCTAssertNil(draft.startSaving())
+
+        XCTAssertTrue(draft.startRefreshing())
+        draft.reconcileRefresh(["stop_at_ratio": .bool(false), "stop_ratio": .number(3), "remove_at_ratio": .bool(true)])
+        XCTAssertEqual(draft.conflicts[.ratioRule], current.value)
+        let keep = try XCTUnwrap(draft.keepEdit(.ratioRule))
+        draft.cancelRatioRemoval(keep)
+        XCTAssertEqual(draft.conflicts[.ratioRule], current.value)
+        XCTAssertFalse(draft.canSave)
+
+        let renewed = try XCTUnwrap(draft.keepEdit(.ratioRule))
+        draft.confirmRatioRemoval(renewed, confirmed: current.value)
+        XCTAssertEqual(draft.edits[.ratioRule], .init(baseline: current.value, desired: desired.value))
+        XCTAssertNotNil(draft.startSaving())
+
+        draft.finish(.conflict(["stop_at_ratio": .bool(false), "stop_ratio": .number(4), "remove_at_ratio": .bool(true)]))
+        draft.useServerValue(.ratioRule)
+        XCTAssertNil(draft.edits[.ratioRule])
+        XCTAssertNil(draft.conflicts[.ratioRule])
+    }
+
+    func testRatioRemovalApprovalCannotCrossSelectionOrSurviveInvalidation() throws {
+        let first = try makeDraft()
+        let next = try makeDraft(revision: 2)
+        let baseline = TorrentRatioRule(enabled: false, target: 0, remove: true).value
+        let desired = TorrentRatioRule(enabled: true, target: 0, remove: true).value
+        let editor = try XCTUnwrap(first.beginEdit(.ratioRule, confirmed: baseline))
+        let proposal = try XCTUnwrap(first.stage(desired, from: editor, confirmed: baseline))
+        next.confirmRatioRemoval(proposal, confirmed: baseline)
+        XCTAssertFalse(next.hasEdits)
+        first.invalidate()
+        first.confirmRatioRemoval(proposal, confirmed: baseline)
+        XCTAssertFalse(first.hasEdits)
+    }
+
     private func makeDraft(revision: Int = 1) throws -> TorrentOptionDraft {
         try TorrentOptionDraft(endpoint: XCTUnwrap(URL(string: "https://fixture.test")),
                                profileRevision: revision, hash: "selected")

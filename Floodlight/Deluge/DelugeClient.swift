@@ -260,7 +260,7 @@ actor DelugeClient {
 
         let options = edits.keys.sorted { $0.rawValue < $1.rawValue }
         let dependencyKeys = edits[.prioritizeFirstLast] == nil ? [] : [TorrentOption.pieceCountKey]
-        let keys = options.map(\.rawValue) + dependencyKeys
+        let keys = options.flatMap(\.statusKeys).sorted() + dependencyKeys
         let status: [String: TorrentJSON]
         do {
             guard let current = try await scopedTorrentStatus(id: id, keys: keys, checkScope: checkScope) else {
@@ -279,22 +279,24 @@ actor DelugeClient {
         }
 
         var changes: [String: Any] = [:]
+        var readbackKeys: [String] = []
         var hasConflict = false
         for option in options {
-            let key = option.rawValue
-            guard let edit = edits[option], let reported = status[key],
-                  let current = option.value(from: reported),
+            guard let edit = edits[option], let current = option.reported(in: status),
                   let baseline = option.value(from: edit.baseline),
                   let desired = option.value(from: edit.desired), desired != .integer(0) else {
                 return .invalidPreflight(status, reason: "Refresh to check the current value for \(option.title).")
             }
             hasConflict = hasConflict || current != baseline
             guard current != desired else { continue }
-            switch desired {
-            case .integer(let value): changes[key] = value
-            case .number(let value): changes[key] = value
-            case .bool(let value): changes[key] = value
-            default: break
+            readbackKeys.append(contentsOf: option.statusKeys)
+            switch (current, desired) {
+            case (.object(let currentFields), .object(let desiredFields)):
+                for (key, value) in desiredFields where value != currentFields[key] {
+                    changes[key] = value.optionParameter
+                }
+            default:
+                changes[option.rawValue] = desired.optionParameter
             }
         }
         if hasConflict { return .conflict(status) }
@@ -306,6 +308,8 @@ actor DelugeClient {
         )
         try await checkScope()
         let rejection: String?
+        let unconfirmed = "Floodlight could not confirm Deluge’s response to the option changes."
+        let changedRatio = readbackKeys.contains(TorrentRatioRule.enabledKey)
         switch dispatch {
         case .unsent(let message):
             return .unsent(message)
@@ -319,17 +323,20 @@ actor DelugeClient {
         case .reply(.success(true)):
             rejection = nil
         default:
-            return .uncertain("Floodlight could not confirm Deluge’s response to the option changes.")
+            guard changedRatio else { return .uncertain(unconfirmed) }
+            rejection = nil
         }
 
         do {
             guard let readback = try await scopedTorrentStatus(
-                id: id, keys: changes.keys.sorted() + dependencyKeys, checkScope: checkScope
-            ) else { return .removed }
+                id: id, keys: readbackKeys.sorted() + dependencyKeys, checkScope: checkScope
+            ) else { return .removedAfterSubmission }
+            if case .unconfirmed = dispatch { return .uncertain(unconfirmed) }
             return .verified(readback, rejection: rejection)
         } catch {
             try await checkScope()
             invalidateCommandSession(for: error)
+            if changedRatio { return .uncertain("Floodlight could not verify the submitted option changes.") }
             return .verified([:], rejection: rejection)
         }
     }
@@ -703,6 +710,17 @@ private enum CommandDispatch {
     case unsent(String)
     case unconfirmed
     case reply(CommandReply.Outcome)
+}
+
+private extension TorrentJSON {
+    var optionParameter: Any? {
+        switch self {
+        case .integer(let value): value
+        case .number(let value): value
+        case .bool(let value): value
+        default: nil
+        }
+    }
 }
 
 private struct CommandReply {

@@ -162,13 +162,23 @@ final class TorrentInspectorModel {
         startReading()
     }
 
-    func confirmedValue(for option: TorrentOption) -> TorrentJSON? { raw[option.rawValue] }
+    func confirmedValue(for option: TorrentOption) -> TorrentJSON? { option.reported(in: raw) }
+
+    func reportedValue(for key: String) -> TorrentJSON? { raw[key] }
 
     func reportedSwitchValue(for field: InspectorScalar) -> TorrentJSON? {
         field.value(in: raw)?.inspectorBool.map(TorrentJSON.bool)
     }
 
     func optionDependencySatisfied(_ option: TorrentOption) -> Bool { option.dependencySatisfied(in: raw) }
+
+    private func protectedOptionKeys(in values: [String: TorrentJSON]) -> Set<String> {
+        guard let optionDraft, optionDraft.mayHaveApplied else { return [] }
+        return Set(TorrentOption.allCases.filter { option in
+            optionDraft.keepsLastConfirmedValue(for: option)
+                && (!option.dependencySatisfied(in: values) || option.reported(in: values) == nil)
+        }.flatMap(\.statusKeys))
+    }
 
     func refreshOptions() {
         guard !suspended, !isRemoved, matchesConnection(), optionDraft?.startRefreshing() == true else { return }
@@ -191,7 +201,7 @@ final class TorrentInspectorModel {
         optionDraft?.finish(result)
         switch result {
         case .conflict(let values), .invalidPreflight(let values, _):
-            for option in requested { raw[option.rawValue] = values[option.rawValue] }
+            for key in requested.flatMap(\.statusKeys) { raw[key] = values[key] }
             if requested.contains(.prioritizeFirstLast) {
                 raw[TorrentOption.pieceCountKey] = values[TorrentOption.pieceCountKey]
             }
@@ -200,12 +210,12 @@ final class TorrentInspectorModel {
                 raw[TorrentOption.pieceCountKey] = values[TorrentOption.pieceCountKey]
             }
             for option in requested {
-                if let value = values[option.rawValue], option.value(from: value) != nil,
+                if option.reported(in: values) != nil,
                    option.dependencySatisfied(in: values) {
-                    raw[option.rawValue] = value
+                    for key in option.statusKeys { raw[key] = values[key] }
                 }
             }
-        case .removed:
+        case .removed, .removedAfterSubmission:
             applyTransferObservation(nil)
         case .unsent, .unavailable, .uncertain:
             break
@@ -378,13 +388,10 @@ final class TorrentInspectorModel {
             let keys = TorrentInspectorContent.overviewKeys
             let values = try await status(keys, requiresHash: optionDraft != nil)
             try checkCurrent()
+            let protected = protectedOptionKeys(in: values)
             let updated = keys.filter { key in
-                if preserveTransferFields && Self.transferKeys.contains(key) { return false }
-                if let option = TorrentOption(rawValue: key), optionDraft?.keepsLastConfirmedValue(for: option) == true {
-                    return option.dependencySatisfied(in: values)
-                        && values[key].flatMap { option.value(from: $0) } != nil
-                }
-                return true
+                (!preserveTransferFields || !Self.transferKeys.contains(key))
+                    && !protected.contains(key)
             }
             replaceScalars(in: updated, with: values)
             preserveTransferFields = false
@@ -393,7 +400,9 @@ final class TorrentInspectorModel {
             if optionDraft?.isRefreshing == true { optionDraft?.reconcileRefresh(values) }
         case .storage, .options:
             let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.fields(for: section))
-            replaceScalars(in: keys, with: try await status(keys))
+            let values = try await status(keys)
+            let protected = protectedOptionKeys(in: values)
+            replaceScalars(in: keys.filter { !protected.contains($0) }, with: values)
             if section == .storage { lastDownloadLocation = downloadLocation }
         case .files:
             try await loadFiles()

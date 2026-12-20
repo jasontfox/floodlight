@@ -97,6 +97,7 @@ struct TorrentInspectorSectionView: View {
     var canEditOptions = false
     var editOption: (TorrentOptionDraft.Editor) -> Void = { _ in }
     var stageOption: (TorrentJSON, TorrentOptionDraft.Editor) -> Void = { _, _ in }
+    var keepOption: (TorrentOption) -> Void = { _ in }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
 
@@ -226,7 +227,9 @@ struct TorrentInspectorSectionView: View {
                         .foregroundStyle(palette.secondaryText)
                         .padding(.horizontal, 12)
                         .accessibilityAddTraits(.isHeader)
-                    if let draft, group.fields.allSatisfy({ TorrentOption(rawValue: $0.key) != nil }) {
+                    if let draft, group.fields.first?.key == TorrentOption.ratioRule.rawValue {
+                        seedingRows(group.fields, draft: draft)
+                    } else if let draft, group.fields.allSatisfy({ TorrentOption(rawValue: $0.key) != nil }) {
                         optionRows(group.fields, draft: draft)
                     } else {
                         InspectorFieldsView(fields: model.rows(group.fields))
@@ -238,7 +241,7 @@ struct TorrentInspectorSectionView: View {
     }
 
     private func optionRows(_ fields: [InspectorScalar], draft: TorrentOptionDraft) -> some View {
-        VStack(spacing: 0) {
+        optionCard {
             ForEach(fields, id: \.key) { field in
                 if let option = TorrentOption(rawValue: field.key) {
                     if field.key != fields.first?.key { Divider() }
@@ -246,6 +249,10 @@ struct TorrentInspectorSectionView: View {
                 }
             }
         }
+    }
+
+    private func optionCard(@ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 0, content: content)
         .background(palette.surface, in: .rect(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
@@ -255,33 +262,135 @@ struct TorrentInspectorSectionView: View {
         }
     }
 
+    private func seedingRows(_ fields: [InspectorScalar], draft: TorrentOptionDraft) -> some View {
+        optionCard {
+            ratioRows(draft)
+            Divider()
+            if let superSeeding = fields.first(where: { $0.key == TorrentOption.superSeeding.rawValue }) {
+                optionRow(.superSeeding, field: superSeeding, draft: draft)
+            }
+            Divider()
+            readOnlyOption(String(localized: "Seed mode"), value: reportedBoolean("seed_mode"), key: "seed_mode")
+        }
+    }
+
+    @ViewBuilder
+    private func ratioRows(_ draft: TorrentOptionDraft) -> some View {
+        let confirmed = model.confirmedValue(for: .ratioRule)
+        let staged = draft.edits[.ratioRule]?.desired
+        let rule = (staged ?? confirmed).flatMap(TorrentRatioRule.init(value:))
+        let editor = canEditOptions ? confirmed.flatMap { draft.beginEdit(.ratioRule, confirmed: $0) } : nil
+        let title = String(localized: "Stop at ratio")
+        if let rule, let editor {
+            optionSwitch(title, isOn: rule.enabled, staged: staged != nil, id: "inspector-field-stop_at_ratio") { enabled in
+                stageOption(TorrentRatioRule(enabled: enabled, target: rule.target, remove: rule.remove).value, editor)
+            }
+        } else {
+            readOnlyOption(title, value: rule.map { booleanLabel($0.enabled) } ?? reportedBoolean("stop_at_ratio"),
+                           key: "stop_at_ratio", staged: staged != nil)
+        }
+        if let rule, rule.enabled {
+            let target = TorrentRatioRule.display(rule.target, locale: locale)
+            Divider()
+            if let editor {
+                Button { editOption(editor) } label: {
+                    optionLabel(String(localized: "Target ratio"), value: target, staged: false, editable: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("inspector-field-stop_ratio")
+            } else {
+                readOnlyOption(String(localized: "Target ratio"), value: target, key: "stop_ratio")
+            }
+            Divider()
+            if let editor {
+                Menu {
+                    Button("Pause") { setRatioAction(false, rule: rule, editor: editor) }
+                        .accessibilityIdentifier("inspector-ratio-pause")
+                    Button("Remove") { setRatioAction(true, rule: rule, editor: editor) }
+                        .accessibilityIdentifier("inspector-ratio-remove")
+                } label: {
+                    optionLabel(String(localized: "At ratio"), value: ratioAction(rule.remove), staged: false, editable: true)
+                }
+                .accessibilityIdentifier("inspector-field-remove_at_ratio")
+            } else {
+                readOnlyOption(String(localized: "At ratio"), value: ratioAction(rule.remove), key: "remove_at_ratio")
+            }
+            optionNote(rule.remove ? "Deluge will remove this torrent at ratio \(target)." : "Deluge will pause this torrent at ratio \(target).")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("inspector-ratio-preview")
+        } else if rule == nil {
+            if let target = model.reportedValue(for: "stop_ratio")?.inspectorNumber {
+                Divider()
+                readOnlyOption(String(localized: "Target ratio"), value: target.formatted(.number.locale(locale)), key: "stop_ratio")
+            }
+            if let remove = model.reportedValue(for: "remove_at_ratio")?.inspectorBool {
+                Divider()
+                readOnlyOption(String(localized: "At ratio"), value: ratioAction(remove), key: "remove_at_ratio")
+            }
+        }
+        if confirmed == nil {
+            optionNote("Deluge did not report a valid stop setting, target ratio, and action. The ratio rule is read-only.")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("inspector-ratio-unavailable")
+        }
+        if let server = draft.conflicts[.ratioRule] {
+            conflict(.ratioRule, server: server, draft: draft)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func setRatioAction(_ remove: Bool, rule: TorrentRatioRule, editor: TorrentOptionDraft.Editor) {
+        stageOption(TorrentRatioRule(enabled: rule.enabled, target: rule.target, remove: remove).value, editor)
+    }
+
+    private func booleanLabel(_ value: Bool) -> String {
+        value ? String(localized: "Yes") : String(localized: "No")
+    }
+
+    private func ratioAction(_ remove: Bool) -> String {
+        remove ? String(localized: "Remove") : String(localized: "Pause")
+    }
+
+    private func reportedBoolean(_ key: String) -> String {
+        model.reportedValue(for: key)?.inspectorBool.map(booleanLabel) ?? InspectorFormat.unavailable
+    }
+
+    private func readOnlyOption(_ title: String, value: String, key: String, staged: Bool = false) -> some View {
+        optionLabel(title, value: value, staged: staged, editable: false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("inspector-field-\(key)")
+    }
+
     private func optionRow(_ option: TorrentOption, field: InspectorScalar, draft: TorrentOptionDraft) -> some View {
         let confirmed = model.confirmedValue(for: option)
         let staged = draft.edits[option]?.desired
-        let reported = option.isSwitch ? model.reportedSwitchValue(for: field) : confirmed
+        let reported = option.isSwitch ? model.reportedSwitchValue(for: field) : model.reportedValue(for: field.key)
         let value = option.inspectorDisplay(staged ?? reported, locale: locale)
         let dependencySatisfied = model.optionDependencySatisfied(option)
         let editor = confirmed.flatMap { draft.beginEdit(option, confirmed: $0) }
         let showsUnsupportedValue = option.isSwitch
             ? reported != nil && confirmed?.inspectorBool == nil
-            : confirmed?.inspectorNumber != nil && confirmed.flatMap { option.value(from: $0) } == nil
+            : reported?.inspectorNumber != nil && confirmed == nil
         let fieldID = "inspector-field-\(option.rawValue)"
         return VStack(alignment: .leading, spacing: 4) {
             if canEditOptions, dependencySatisfied, let editor {
                 if option.isSwitch {
-                    optionSwitch(editor, staged: staged != nil, id: fieldID)
+                    optionSwitch(option.title, isOn: editor.value.inspectorBool == true, staged: staged != nil, id: fieldID) {
+                        stageOption(.bool($0), editor)
+                    }
                 } else {
                     Button {
                         editOption(editor)
                     } label: {
-                        optionLabel(option, value: value, staged: staged != nil, editable: true)
+                        optionLabel(option.title, value: value, staged: staged != nil, editable: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(fieldID)
                 }
             } else {
-                optionLabel(option, value: value, staged: staged != nil, editable: false)
+                optionLabel(option.title, value: value, staged: staged != nil, editable: false)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(fieldID)
             }
@@ -291,18 +400,17 @@ struct TorrentInspectorSectionView: View {
             }
             if let server = draft.conflicts[option] {
                 conflict(option, server: server, draft: draft)
+            } else if option == .superSeeding, confirmed == nil {
+                optionNote("Deluge did not report a valid super seeding setting. This setting is read-only.")
             } else if dependencySatisfied, showsUnsupportedValue {
                 optionNote("Unsupported for editing")
             }
         }
     }
 
-    private func optionSwitch(_ editor: TorrentOptionDraft.Editor, staged: Bool, id: String) -> some View {
-        let title = Text(editor.option.title)
-        let binding = Binding(
-            get: { editor.value.inspectorBool == true },
-            set: { stageOption(.bool($0), editor) }
-        )
+    private func optionSwitch(_ label: String, isOn: Bool, staged: Bool, id: String, change: @escaping (Bool) -> Void) -> some View {
+        let title = Text(label)
+        let binding = Binding(get: { isOn }, set: { change($0) })
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 12))
@@ -351,12 +459,12 @@ struct TorrentInspectorSectionView: View {
             .padding(.bottom, 8)
     }
 
-    private func optionLabel(_ option: TorrentOption, value: String, staged: Bool, editable: Bool) -> some View {
+    private func optionLabel(_ title: String, value: String, staged: Bool, editable: Bool) -> some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         return layout {
-            Text(option.title)
+            Text(title)
                 .foregroundStyle(palette.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -395,15 +503,20 @@ struct TorrentInspectorSectionView: View {
                 .font(.footnote)
                 .foregroundStyle(palette.secondaryText)
                 .accessibilityLabel(Text("Deluge value: \(serverValue.replacingOccurrences(of: "KiB/s", with: String(localized: "kibibytes per second")))"))
+            if option == .ratioRule, let staged = draft.edits[option]?.desired {
+                Text("Your edit: \(option.inspectorDisplay(staged, locale: locale))")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
+            }
             InspectorActionPair(stack: typeSize.isAccessibilitySize) {
                 action("Keep Edit", id: "inspector-option-keep-\(option.rawValue)") {
-                    draft.keepEdit(option)
+                    keepOption(option)
                 }
                 action("Use Server Value", id: "inspector-option-server-\(option.rawValue)") {
                     draft.useServerValue(option)
                 }
             }
-            .disabled(!canEditOptions)
+            .disabled(!canEditOptions || !draft.canReviewConflicts)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)

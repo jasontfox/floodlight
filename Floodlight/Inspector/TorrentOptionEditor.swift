@@ -3,6 +3,13 @@ import SwiftUI
 extension TorrentOption {
     func inspectorDisplay(_ raw: TorrentJSON?, locale: Locale) -> String {
         guard let raw else { return InspectorFormat.unavailable }
+        if self == .ratioRule, let rule = TorrentRatioRule(value: raw) {
+            let target = TorrentRatioRule.display(rule.target, locale: locale)
+            let action = rule.remove ? String(localized: "Remove") : String(localized: "Pause")
+            return rule.enabled
+                ? String(localized: "On · \(action) at ratio \(target)")
+                : String(localized: "Off · Saved action: \(action) at ratio \(target)")
+        }
         let supported = value(from: raw)
         if isSwitch {
             return supported.map { display($0, locale: locale) } ?? InspectorFormat.unavailable
@@ -36,19 +43,26 @@ struct TorrentOptionEditor: View {
     let stage: (TorrentJSON) -> Void
 
     private var option: TorrentOption { editor.option }
+    private var ratioRule: TorrentRatioRule? { TorrentRatioRule(value: editor.value) }
     private var compactTitle: String {
         switch option {
         case .downloadSpeed: String(localized: "Download limit")
         case .uploadSpeed: String(localized: "Upload limit")
         case .connections: String(localized: "Connections")
         case .uploadSlots: String(localized: "Upload slots")
-        case .sequentialDownload, .prioritizeFirstLast, .autoManaged: option.title
+        case .sequentialDownload, .prioritizeFirstLast, .autoManaged, .superSeeding: option.title
+        case .ratioRule: String(localized: "Target ratio")
         }
     }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var parsed: TorrentJSON? {
-        unlimited ? .integer(editor.value == .integer(0) ? 0 : -1) : option.parse(text, locale: locale)
+        if let ratioRule {
+            return TorrentRatioRule.parse(text, locale: locale).map {
+                TorrentRatioRule(enabled: ratioRule.enabled, target: $0, remove: ratioRule.remove).value
+            }
+        }
+        return unlimited ? .integer(editor.value == .integer(0) ? 0 : -1) : option.parse(text, locale: locale)
     }
 
     init(editor: TorrentOptionDraft.Editor, locale: Locale, stage: @escaping (TorrentJSON) -> Void) {
@@ -56,7 +70,8 @@ struct TorrentOptionEditor: View {
         self.stage = stage
         let unlimited = editor.value == .integer(-1) || editor.value == .integer(0)
         _unlimited = State(initialValue: unlimited)
-        _text = State(initialValue: unlimited ? "" : editor.option.display(editor.value, locale: locale))
+        let target = TorrentRatioRule(value: editor.value).map { TorrentRatioRule.display($0.target, locale: locale) }
+        _text = State(initialValue: target ?? (unlimited ? "" : editor.option.display(editor.value, locale: locale)))
     }
 
     var body: some View {
@@ -65,9 +80,9 @@ struct TorrentOptionEditor: View {
                 if typeSize.isAccessibilitySize {
                     Form {
                         Section {
-                            modePicker.pickerStyle(.inline)
+                            if ratioRule == nil { modePicker.pickerStyle(.inline) }
                         } header: {
-                            Text(option.title)
+                            Text(ratioRule == nil ? option.title : compactTitle)
                                 .font(.headline)
                                 .textCase(nil)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -85,7 +100,7 @@ struct TorrentOptionEditor: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            modeButtons
+                            if ratioRule == nil { modeButtons }
                             if !unlimited {
                                 customInput
                                     .padding(.horizontal, 12)
@@ -171,8 +186,8 @@ struct TorrentOptionEditor: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return layout {
-            TextField(option.isSpeed ? "Speed in KiB/s" : "Count", text: $text)
-                .keyboardType(option.isSpeed ? .decimalPad : .numberPad)
+            TextField(option == .ratioRule ? "Target ratio" : option.isSpeed ? "Speed in KiB/s" : "Count", text: $text)
+                .keyboardType(option == .ratioRule || option.isSpeed ? .decimalPad : .numberPad)
                 .monospacedDigit()
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                 .frame(minHeight: 44)
@@ -186,7 +201,7 @@ struct TorrentOptionEditor: View {
     }
 
     private var validation: some View {
-        Text(option.rangeHint)
+        Text(option == .ratioRule ? String(localized: "Enter a ratio from 0 to 999999.") : option.rangeHint)
             .font(.footnote)
             .foregroundStyle(parsed == nil ? palette.destructive : palette.secondaryText)
             .accessibilityIdentifier("inspector-option-range")
