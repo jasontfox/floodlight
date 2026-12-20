@@ -11,6 +11,7 @@ struct TorrentInspectorView: View {
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
     @State private var optionEditor: TorrentOptionDraft.Editor?
+    @State private var showsRatioConfirmation = false
     @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
@@ -134,9 +135,9 @@ struct TorrentInspectorView: View {
                 optionActions
             }
         }
-        .sheet(item: $optionEditor) { editor in
+        .sheet(item: $optionEditor, onDismiss: showPendingRatioConfirmation) { editor in
             TorrentOptionEditor(editor: editor, locale: locale) { desired in
-                stageOption(desired, from: editor)
+                stageOption(desired, from: editor, showConfirmation: false)
             }
         }
         .sheet(isPresented: $showsOriginalName) {
@@ -172,6 +173,31 @@ struct TorrentInspectorView: View {
                 .accessibilityIdentifier("inspector-remove-cancel")
         } message: { _ in
             Text("Delete Data permanently deletes the torrent’s downloaded files on the Deluge server.")
+        }
+        .alert(
+            "Remove \(model.name) at ratio?",
+            isPresented: $showsRatioConfirmation,
+            presenting: draft.ratioRemovalProposal
+        ) { proposal in
+            Button("Stage Removal Rule", role: .destructive) {
+                guard canProposeRatioRemoval else {
+                    draft.cancelRatioRemoval(proposal)
+                    return
+                }
+                draft.confirmRatioRemoval(proposal, confirmed: model.confirmedValue(for: .ratioRule))
+            }
+            .accessibilityIdentifier("inspector-ratio-confirm-remove")
+            Button("Cancel", role: .cancel) { draft.cancelRatioRemoval(proposal) }
+                .accessibilityIdentifier("inspector-ratio-cancel-remove")
+        } message: { proposal in
+            let target = TorrentRatioRule.display(proposal.rule.target, locale: locale)
+            Text("After Save Changes, Deluge may remove this torrent immediately if it already meets ratio \(target). Deluge keeps the downloaded files and may delete a copied .torrent file.")
+        }
+        .onChange(of: draft.ratioRemovalProposal?.id) { _, id in
+            if id == nil { showsRatioConfirmation = false }
+        }
+        .onChange(of: canProposeRatioRemoval) { _, canPropose in
+            if !canPropose { cancelPendingRatioConfirmation() }
         }
         .onChange(of: model.isRemoved) { _, isRemoved in
             if isRemoved {
@@ -210,16 +236,39 @@ struct TorrentInspectorView: View {
             }
         }
         .onDisappear {
+            cancelPendingRatioConfirmation()
             removalConfirmation = nil
             moveTarget = nil
             model.suspend()
         }
     }
 
-    private func stageOption(_ desired: TorrentJSON, from editor: TorrentOptionDraft.Editor) {
+    private var canProposeRatioRemoval: Bool {
+        readsActive && !draft.isInvalidated && !model.isRemoved && transfers.matchesCurrentScope(scope)
+    }
+
+    private func showPendingRatioConfirmation() {
+        guard canProposeRatioRemoval else {
+            cancelPendingRatioConfirmation()
+            return
+        }
+        showsRatioConfirmation = draft.ratioRemovalProposal != nil
+    }
+
+    private func cancelPendingRatioConfirmation() {
+        if let proposal = draft.ratioRemovalProposal { draft.cancelRatioRemoval(proposal) }
+        showsRatioConfirmation = false
+    }
+
+    private func stageOption(
+        _ desired: TorrentJSON, from editor: TorrentOptionDraft.Editor, showConfirmation: Bool = true
+    ) {
         guard !model.isRemoved, transfers.matchesCurrentScope(scope), readsActive,
               model.optionDependencySatisfied(editor.option) else { return }
-        draft.stage(desired, from: editor, confirmed: model.confirmedValue(for: editor.option))
+        if draft.stage(desired, from: editor, confirmed: model.confirmedValue(for: editor.option)) != nil,
+           showConfirmation {
+            showPendingRatioConfirmation()
+        }
     }
 
     private func refreshOverview() {
@@ -583,7 +632,9 @@ struct TorrentInspectorView: View {
             TorrentInspectorSectionView(
                 model: model, presentation: presentation, section: section,
                 draft: draft, canEditOptions: readsActive && !draft.isRefreshing,
-                editOption: { optionEditor = $0 }, stageOption: stageOption
+                editOption: { optionEditor = $0 },
+                stageOption: { stageOption($0, from: $1) },
+                keepOption: { if draft.keepEdit($0) != nil { showPendingRatioConfirmation() } }
             )
             .disabled(draft.isSaving)
         } else {

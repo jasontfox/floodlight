@@ -352,8 +352,8 @@ enum TorrentInspectorContent {
         ]),
         (String(localized: "Seeding"), [
             .init("stop_at_ratio", "Stop at ratio", .bool),
-            .init("stop_ratio", "Stop ratio threshold", .decimal),
-            .init("remove_at_ratio", "Remove at ratio", .bool),
+            .init("stop_ratio", "Target ratio", .decimal),
+            .init("remove_at_ratio", "At ratio", .bool),
             .init("super_seeding", "Super seeding", .bool),
             .init("seed_mode", "Seed mode", .bool)
         ])
