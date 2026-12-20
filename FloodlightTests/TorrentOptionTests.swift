@@ -10,7 +10,8 @@ final class TorrentOptionTests: XCTestCase {
         let keys: [TorrentOption: String] = [
             .sequentialDownload: "sequential_download",
             .prioritizeFirstLast: "prioritize_first_last_pieces",
-            .autoManaged: "auto_managed"
+            .autoManaged: "auto_managed",
+            .superSeeding: "super_seeding"
         ]
         for (option, key) in keys {
             XCTAssertEqual(option.rawValue, key)
@@ -36,6 +37,58 @@ final class TorrentOptionTests: XCTestCase {
         }
         XCTAssertFalse(TorrentOption.prioritizeFirstLast.dependencySatisfied(in: [:]))
         XCTAssertTrue(TorrentOption.prioritizeFirstLast.dependencySatisfied(in: ["num_pieces": .integer(4)]))
+    }
+
+    func testRatioRuleRequiresCompleteCanonicalTupleAndNormalizesFloat32() throws {
+        let fields: [String: TorrentJSON] = [
+            "stop_at_ratio": .bool(false), "stop_ratio": .number(3.14), "remove_at_ratio": .bool(true)
+        ]
+        let rule = try XCTUnwrap(TorrentRatioRule(values: fields))
+        XCTAssertEqual(rule, TorrentRatioRule(enabled: false, target: Double(Float(3.14)), remove: true))
+        XCTAssertEqual(TorrentRatioRule(value: rule.value), rule)
+        XCTAssertEqual(TorrentOption.ratioRule.reported(in: fields), rule.value)
+
+        for key in fields.keys {
+            var missing = fields
+            missing[key] = nil
+            XCTAssertNil(TorrentOption.ratioRule.reported(in: missing), key)
+        }
+        let malformedFields: [(String, TorrentJSON)] = [
+            ("stop_at_ratio", .integer(0)),
+            ("remove_at_ratio", .string("false")),
+            ("stop_ratio", .bool(true)),
+            ("stop_ratio", .number(.infinity)),
+            ("stop_ratio", .number(999999.01))
+        ]
+        for (key, value) in malformedFields {
+            var malformed = fields
+            malformed[key] = value
+            XCTAssertNil(TorrentOption.ratioRule.reported(in: malformed), key)
+        }
+    }
+
+    func testRatioInputRoundTripsLocalizedDecimalBoundsAndSmallValues() throws {
+        let samples: [(String, Locale, Float)] = [
+            ("0", english, 0),
+            ("0,0", french, 0),
+            ("999999", english, 999999),
+            ("12,34567", french, 12.34567),
+            ("0,00000000012345678", french, 0.00000000012345678)
+        ]
+        for (input, locale, expected) in samples {
+            let target = try XCTUnwrap(TorrentRatioRule.parse(input, locale: locale), input)
+            XCTAssertEqual(target, Double(expected), input)
+            let displayed = TorrentRatioRule.display(target, locale: locale)
+            XCTAssertEqual(TorrentRatioRule.parse(displayed, locale: locale), target, displayed)
+        }
+    }
+
+    func testRatioInputRejectsMalformedOutOfBoundsAndUnderflowingDecimals() {
+        for input in ["", " ", "-1", "+1", "NaN", "infinity", "1e2", "1,234", "1.2.3", "4.5x",
+                      "999999.01", "1000000", "0." + String(repeating: "0", count: 60) + "1"] {
+            XCTAssertNil(TorrentRatioRule.parse(input, locale: english), input)
+        }
+        XCTAssertNil(TorrentRatioRule.parse("0.5", locale: french))
     }
 
     func testSpeedInputRoundTripsFloat32AndLocalizedBounds() {

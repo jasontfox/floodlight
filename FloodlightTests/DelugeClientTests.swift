@@ -633,6 +633,90 @@ final class DelugeClientTests: XCTestCase {
         }
     }
 
+    func testOptionsWritesOneMixedRatioPatchAndReadsAllCanonicalMembers() async throws {
+        let keys = ["hash", "max_connections", "remove_at_ratio", "stop_at_ratio", "stop_ratio", "super_seeding"]
+        let baseline: [String: Any] = ["hash": "selected", "max_connections": 10, "remove_at_ratio": true,
+                                       "stop_at_ratio": false, "stop_ratio": 2, "super_seeding": false]
+        let changed: [String: Any] = ["max_connections": 20, "stop_at_ratio": true,
+                                      "stop_ratio": Double(Float(3.14)), "super_seeding": true]
+        let (client, script) = try mock(connected + [
+            emptyQueue,
+            .init("core.get_torrent_status", params: ["selected", keys], result: baseline),
+            optionWrite(changed),
+            .init("core.get_torrent_status", params: ["selected", keys], result: baseline.merging(changed) { _, new in new })
+        ])
+        _ = try await client.connect(password: "test-password")
+        let desired = TorrentRatioRule(enabled: true, target: Double(Float(3.14)), remove: true).value
+        let result = try await client.submitOptions([
+            .ratioRule: .init(baseline: TorrentRatioRule(enabled: false, target: 2, remove: true).value, desired: desired),
+            .superSeeding: .init(baseline: .bool(false), desired: .bool(true)),
+            .connections: .init(baseline: .integer(10), desired: .integer(20))
+        ], id: "selected")
+        guard case let .verified(values, rejection) = result else { return XCTFail("Expected readback") }
+        XCTAssertNil(rejection)
+        XCTAssertEqual(values["remove_at_ratio"], .bool(true))
+        XCTAssertEqual(TorrentOption.ratioRule.reported(in: values), desired)
+        XCTAssertEqual(values["max_connections"], .integer(20))
+        XCTAssertEqual(values["super_seeding"], .bool(true))
+        script.assertFinished()
+    }
+
+    func testOptionsBlocksMixedRatioPatchOnMissingOrChangedDormantMember() async throws {
+        let keys = ["hash", "max_connections", "remove_at_ratio", "stop_at_ratio", "stop_ratio"]
+        for action in [nil, true] as [Bool?] {
+            var status: [String: Any] = ["hash": "selected", "max_connections": 10,
+                                         "stop_at_ratio": false, "stop_ratio": 2]
+            status["remove_at_ratio"] = action
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.get_torrent_status", params: ["selected", keys], result: status)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions([
+                .ratioRule: .init(baseline: TorrentRatioRule(enabled: false, target: 2, remove: false).value,
+                                  desired: TorrentRatioRule(enabled: true, target: 2, remove: false).value),
+                .connections: .init(baseline: .integer(10), desired: .integer(20))
+            ], id: "selected")
+            switch result {
+            case .invalidPreflight(let values, _) where action == nil:
+                XCTAssertNil(values["remove_at_ratio"])
+            case .conflict(let values) where action == true:
+                XCTAssertEqual(values["remove_at_ratio"], .bool(true))
+            default:
+                XCTFail("Unexpected outcome for dormant action \(String(describing: action))")
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testOptionsDistinguishesDisappearanceAfterRatioSubmissionFromLostVerification() async throws {
+        let keys = ["hash", "remove_at_ratio", "stop_at_ratio", "stop_ratio"]
+        let baseline: [String: Any] = ["hash": "selected", "remove_at_ratio": true,
+                                       "stop_at_ratio": false, "stop_ratio": 0]
+        for members in [["neighbor"], ["selected", "neighbor"], nil] as [[String]?] {
+            let membership = members.map { RPCStep("core.get_session_state", params: [], result: $0) }
+                ?? RPCStep("core.get_session_state", params: [], reply: .lostReply)
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.get_torrent_status", params: ["selected", keys], result: baseline),
+                .init("core.set_torrent_options", params: [["selected"], ["stop_at_ratio": true]], reply: .lostReply),
+                .init("core.get_torrent_status", params: ["selected", keys], result: [String: Any]()),
+                membership
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions([
+                .ratioRule: .init(baseline: TorrentRatioRule(enabled: false, target: 0, remove: true).value,
+                                  desired: TorrentRatioRule(enabled: true, target: 0, remove: true).value)
+            ], id: "selected")
+            switch result {
+            case .removedAfterSubmission where members == ["neighbor"],
+                 .uncertain where members != ["neighbor"]:
+                break
+            default:
+                XCTFail("Unexpected result for membership \(String(describing: members))")
+            }
+            script.assertFinished()
+        }
+    }
+
     func testOptionsSendsOnlyEditedKeysForSelectedTorrentAndVerifiesReadback() async throws {
         let (client, script) = try mock(connected + [
             emptyQueue,
