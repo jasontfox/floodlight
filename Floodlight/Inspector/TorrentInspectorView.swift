@@ -3,6 +3,7 @@ import SwiftUI
 struct TorrentInspectorView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .footnote) private var tabFontSize: CGFloat = 13
@@ -15,6 +16,7 @@ struct TorrentInspectorView: View {
     @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
+    @State private var inspectorWidth: CGFloat = 0
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
     let connection: ConnectionStore
@@ -78,6 +80,10 @@ struct TorrentInspectorView: View {
         active && !transfers.isRunning && !transfers.requiresRemovalRefresh(for: model.hash)
     }
     private var readsActive: Bool { lifecycleAllowsReads && !draft.isSaving }
+    private var canSwipeBack: Bool {
+        active && !draft.isSaving && optionEditor == nil && !showsOriginalName
+            && moveTarget == nil && removalConfirmation == nil && !showsRatioConfirmation
+    }
 
     private var selectedSectionToRefresh: InspectorSection? {
         switch selectedCategory {
@@ -135,6 +141,9 @@ struct TorrentInspectorView: View {
                 optionActions
             }
         }
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { inspectorWidth = $0 }
+        .simultaneousGesture(backSwipe, isEnabled: canSwipeBack)
         .sheet(item: $optionEditor, onDismiss: showPendingRatioConfirmation) { editor in
             TorrentOptionEditor(editor: editor, locale: locale) { desired in
                 stageOption(desired, from: editor, showConfirmation: false)
@@ -387,12 +396,28 @@ struct TorrentInspectorView: View {
         .background(palette.surface)
     }
 
+    private var backSwipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onEnded { value in
+                let startX = value.startLocation.x
+                let distanceFromLeading = layoutDirection == .rightToLeft ? inspectorWidth - startX : startX
+                guard canSwipeBack, inspectorWidth > 0, (0...24).contains(distanceFromLeading),
+                      TorrentInspectorBackSwipe.shouldClose(
+                        translation: value.translation,
+                        layoutDirection: layoutDirection
+                      ) else { return }
+                closeInspector()
+            }
+    }
+
+    private func closeInspector() {
+        showsOriginalName = false
+        didClose()
+    }
+
     private var navigationControls: some View {
         HStack {
-            Button {
-                showsOriginalName = false
-                didClose()
-            } label: {
+            Button(action: closeInspector) {
                 Label("Torrents", systemImage: "chevron.backward")
                     .font(.subheadline.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
@@ -648,6 +673,13 @@ struct TorrentInspectorView: View {
                 showOriginalName: { if !draft.isSaving { showsOriginalName = true } }
             )
         }
+    }
+}
+
+enum TorrentInspectorBackSwipe {
+    static func shouldClose(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
+        let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
+        return inward >= 64 && inward > abs(translation.height)
     }
 }
 
