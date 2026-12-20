@@ -633,6 +633,227 @@ final class DelugeClientTests: XCTestCase {
         }
     }
 
+    func testOptionsSendsOnlyEditedKeysForSelectedTorrentAndVerifiesReadback() async throws {
+        let (client, script) = try mock(connected + [
+            emptyQueue,
+            optionRead(["hash": "selected", "max_download_speed": 0, "max_upload_slots": 2]),
+            optionWrite(["max_download_speed": Double(Float(3.14)), "max_upload_slots": -1]),
+            optionRead(["hash": "selected", "max_download_speed": 3.14, "max_upload_slots": -1])
+        ])
+        _ = try await client.connect(password: "test-password")
+        let result = try await client.submitOptions(optionEdits, id: "selected")
+        guard case let .verified(raw, rejection) = result else { return XCTFail("Expected readback") }
+        XCTAssertNil(rejection)
+        XCTAssertEqual(TorrentOption.downloadSpeed.value(from: try XCTUnwrap(raw["max_download_speed"])),
+                       .number(Double(Float(3.14))))
+        XCTAssertEqual(raw["max_upload_slots"], .integer(-1))
+        script.assertFinished()
+    }
+
+    func testOptionsPreflightConflictIncludesExternallyMatchedValueAndSendsNothing() async throws {
+        let (client, script) = try mock(connected + [
+            emptyQueue, optionRead(["hash": "selected", "max_download_speed": -1, "max_upload_slots": -1])
+        ])
+        _ = try await client.connect(password: "test-password")
+        let result = try await client.submitOptions(optionEdits, id: "selected")
+        guard case let .conflict(raw) = result else { return XCTFail("Expected conflict") }
+        XCTAssertEqual(raw, ["max_download_speed": .integer(-1), "max_upload_slots": .integer(-1)])
+        script.assertFinished()
+    }
+
+    func testOptionsPreflightRejectsMissingUnsupportedAndWrongHashWithoutWriting() async throws {
+        let fixtures: [([String: Any], Bool)] = [
+            (["hash": "selected", "max_download_speed": 0], true),
+            (["hash": "selected", "max_download_speed": 0, "max_upload_slots": 16777215], true),
+            (["hash": "other", "max_download_speed": 0, "max_upload_slots": 2], false)
+        ]
+        for (fixture, hasSelectedHash) in fixtures {
+            let (client, script) = try mock(connected + [emptyQueue, optionRead(fixture)])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions(optionEdits, id: "selected")
+            switch result {
+            case .invalidPreflight(let raw, let reason) where hasSelectedHash:
+                XCTAssertEqual(raw["max_download_speed"], .integer(0))
+                XCTAssertFalse(reason.isEmpty)
+            case .unsent where !hasSelectedHash:
+                break
+            default:
+                XCTFail("Unexpected outcome for \(fixture)")
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testOptionsChecksMembershipBeforeReportingRemoval() async throws {
+        for stillPresent in [true, false] {
+            let (client, script) = try mock(connected + [
+                emptyQueue, optionRead([:]),
+                .init("core.get_session_state", params: [], result: stillPresent ? ["selected"] : ["other"])
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions(optionEdits, id: "selected")
+            switch result {
+            case .unsent where stillPresent, .removed where !stillPresent:
+                break
+            default:
+                XCTFail("Unexpected outcome with membership \(stillPresent)")
+            }
+            script.assertFinished()
+        }
+    }
+
+    func testOptionsReadbackCapturesPartialApplicationAndExplicitRejection() async throws {
+        let params: [Any] = [["selected"], ["max_download_speed": Double(Float(3.14)), "max_upload_slots": -1]]
+        for rejected in [false, true] {
+            let write = rejected
+                ? RPCStep("core.set_torrent_options", params: params, errorCode: 3)
+                : RPCStep("core.set_torrent_options", params: params, result: NSNull())
+            let (client, script) = try mock(connected + [
+                emptyQueue, optionRead(optionBaseline), write,
+                optionRead(["hash": "selected", "max_download_speed": 3.14])
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions(optionEdits, id: "selected")
+            guard case let .verified(raw, rejection) = result else { return XCTFail("Expected partial readback") }
+            XCTAssertNotNil(raw["max_download_speed"])
+            XCTAssertNil(raw["max_upload_slots"])
+            XCTAssertEqual(rejection != nil, rejected)
+            script.assertFinished()
+        }
+    }
+
+    func testOptionsLostReplyAndUnsupportedMethodNeverReplay() async throws {
+        let params: [Any] = [["selected"], ["max_download_speed": Double(Float(3.14)), "max_upload_slots": -1]]
+        let writes = [
+            RPCStep("core.set_torrent_options", params: params, reply: .lostReply),
+            RPCStep("core.set_torrent_options", params: params, reply: .malformed),
+            RPCStep("core.set_torrent_options", params: params, errorCode: 2)
+        ]
+        for (index, write) in writes.enumerated() {
+            let (client, script) = try mock(connected + [emptyQueue, optionRead(optionBaseline), write, emptyQueue])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions(optionEdits, id: "selected")
+            switch result {
+            case .uncertain where index < 2, .unavailable where index == 2:
+                break
+            default:
+                XCTFail("Unexpected outcome for \(write.reply)")
+            }
+            _ = try await client.snapshot()
+            script.assertFinished()
+        }
+    }
+
+    @MainActor
+    func testOptionsRechecksScopeAfterPreflightBeforeWriting() async throws {
+        let (client, script) = try mock(connected + [emptyQueue, optionRead(optionBaseline)])
+        _ = try await client.connect(password: "test-password")
+        var checks = 0
+        do {
+            _ = try await client.submitOptions(optionEdits, id: "selected") {
+                checks += 1
+                if checks == 4 { throw CancellationError() }
+            }
+            XCTFail("Expected the profile change to cancel submission")
+        } catch is CancellationError {
+            XCTAssertEqual(checks, 4)
+        }
+        script.assertFinished()
+    }
+
+    func testOptionsFailedReadbackPreservesAcknowledgementWithoutReplay() async throws {
+        for reply in [RPCStep.Reply.lostReply, .malformed, .httpFailure] {
+            let (client, script) = try mock(connected + [
+                emptyQueue, optionRead(optionBaseline),
+                optionWrite(["max_download_speed": Double(Float(3.14)), "max_upload_slots": -1]),
+                .init("core.get_torrent_status",
+                      params: ["selected", ["hash", "max_download_speed", "max_upload_slots"]], reply: reply)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions(optionEdits, id: "selected")
+            XCTAssertEqual(result, .verified([:], rejection: nil))
+            script.assertFinished()
+        }
+    }
+
+    @MainActor
+    func testOptionsSharesCommandGateAndCancelledDispatchIsUncertain() async throws {
+        let writeEvents = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let allowResponse = DispatchSemaphore(value: 0)
+        let endpoint = try DelugeEndpoint("http://\(UUID().uuidString.lowercased()).test/deluge")
+        let (client, script) = try mock(connected + [
+            optionRead(optionBaseline),
+            optionWrite(["max_download_speed": Double(Float(3.14)), "max_upload_slots": -1])
+        ], endpoint: endpoint) { method in
+            guard method == "core.set_torrent_options" else { return }
+            writeEvents.continuation.yield(true)
+            XCTAssertEqual(allowResponse.wait(timeout: .now() + 10), .success)
+        }
+        let store = ConnectionStore(profileStorage: .init(
+            read: { SavedConnection(endpoint: endpoint, fingerprint: nil, password: "test-password") },
+            write: { _ in XCTFail("Unexpected profile write") },
+            delete: { XCTFail("Unexpected profile deletion") }
+        ), inspectionClientFactory: { _ in client })
+        let revision = store.profileRevision
+        let edits = optionEdits
+
+        do {
+            _ = try await store.submitOptions(edits, id: "selected", endpoint: endpoint.baseURL,
+                                              profileRevision: revision + 1)
+            XCTFail("Expected stale profile revision to cancel the command")
+        } catch is CancellationError {}
+
+        let submission = Task {
+            try await store.submitOptions(edits, id: "selected", endpoint: endpoint.baseURL,
+                                          profileRevision: revision)
+        }
+        do {
+            defer {
+                submission.cancel()
+                allowResponse.signal()
+            }
+            let timeout = Task {
+                try? await Task.sleep(for: .seconds(5))
+                writeEvents.continuation.finish()
+            }
+            defer { timeout.cancel() }
+            var events = writeEvents.stream.makeAsyncIterator()
+            guard await events.next() == true else { return XCTFail("Timed out waiting for the option write") }
+            do {
+                _ = try await store.submitTransfer(.pause, id: "selected", endpoint: endpoint.baseURL,
+                                                   profileRevision: revision)
+                XCTFail("Expected transfer command to observe the options command gate")
+            } catch ConnectionStore.StoreError.busy {}
+            do {
+                _ = try await store.submitStorage(.recheck, id: "selected", endpoint: endpoint.baseURL,
+                                                  profileRevision: revision)
+                XCTFail("Expected storage command to observe the options command gate")
+            } catch ConnectionStore.StoreError.busy {}
+        }
+        let result = try await submission.value
+        guard case .uncertain = result else { return XCTFail("Expected an uncertain write") }
+        XCTAssertFalse(store.isWorking)
+        script.assertFinished()
+    }
+
+    private var optionEdits: [TorrentOption: TorrentOptionEdit] {
+        [.downloadSpeed: .init(baseline: .integer(0), desired: .number(Double(Float(3.14)))),
+         .uploadSlots: .init(baseline: .integer(2), desired: .integer(-1))]
+    }
+
+    private var optionBaseline: [String: Any] {
+        ["hash": "selected", "max_download_speed": 0, "max_upload_slots": 2]
+    }
+
+    private func optionRead(_ result: [String: Any]) -> RPCStep {
+        .init("core.get_torrent_status",
+              params: ["selected", ["hash", "max_download_speed", "max_upload_slots"]], result: result)
+    }
+
+    private func optionWrite(_ values: [String: Any]) -> RPCStep {
+        .init("core.set_torrent_options", params: [["selected"], values], result: NSNull())
+    }
+
     private func storageRead(_ result: [String: Any]) -> RPCStep {
         .init("core.get_torrent_status", params: ["selected", [
             "hash", "state", "download_location", "save_path", "progress", "message",
@@ -661,10 +882,13 @@ final class DelugeClientTests: XCTestCase {
         ]
     }
 
-    private func mock(_ steps: [RPCStep]) throws -> (DelugeClient, RPCScript) {
-        let host = UUID().uuidString.lowercased() + ".test"
-        let endpoint = try DelugeEndpoint("http://\(host)/deluge")
-        let script = RPCScript(steps)
+    private func mock(
+        _ steps: [RPCStep], endpoint: DelugeEndpoint? = nil,
+        beforeReply: (@Sendable (String) -> Void)? = nil
+    ) throws -> (DelugeClient, RPCScript) {
+        let endpoint = try endpoint ?? DelugeEndpoint("http://\(UUID().uuidString.lowercased()).test/deluge")
+        let host = endpoint.host
+        let script = RPCScript(steps, beforeReply: beforeReply)
         MockRPCProtocol.scripts.withLock { $0[host] = script }
         addTeardownBlock {
             MockRPCProtocol.scripts.withLock { $0[host] = nil }
@@ -720,8 +944,11 @@ private struct RPCStep: @unchecked Sendable {
 private final class RPCScript: Sendable {
     private let steps: Mutex<[RPCStep]>
 
-    init(_ steps: [RPCStep]) {
+    private let beforeReply: (@Sendable (String) -> Void)?
+
+    init(_ steps: [RPCStep], beforeReply: (@Sendable (String) -> Void)?) {
         self.steps = Mutex(steps)
+        self.beforeReply = beforeReply
     }
 
     func response(for request: URLRequest) throws -> (status: Int, body: Data) {
@@ -760,6 +987,7 @@ private final class RPCScript: Sendable {
                     XCTAssertEqual(CFGetTypeID(wireFlag), CFBooleanGetTypeID())
                 }
             }
+            beforeReply?(step.method)
             switch step.reply {
             case .fields(let fields):
                 let envelope = ["id": id].merging(fields) { _, supplied in supplied }

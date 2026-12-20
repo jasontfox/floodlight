@@ -1,13 +1,13 @@
 # Torrent Detail Options
 
-**Visual treatment approved. Execution awaits a separate request.**
+**Visual treatment approved. Increment 2 is in progress.**
 
 ## Planned increments
 
 Each increment builds on the previous one. Once execution is requested, complete the review, testing, and delivery steps below for each increment before starting the next.
 
-1. [ ] **Reorganize Torrent Details.** Use **Overview · Files · Peers · Options · More** in both the [tab bar and expanded layout](../../Floodlight/Inspector/TorrentInspectorView.swift). Move Trackers into [More](../../Floodlight/Inspector/TorrentInspectorSectionView.swift). Group all existing Options values into the five approved cards, initially read-only. Verify every value remains accessible and Trackers still loads and refreshes on expansion.
-2. [ ] **Edit speed and connection limits.** Introduce the shared draft, numeric sheet, and save bar. Verify Unlimited and Custom round-trip for each supported limit, invalid input stays local, and Discard leaves Deluge unchanged. Test conflicts and interrupted saves before reusing the draft for switches.
+1. [x] **Reorganize Torrent Details.** Use **Overview · Files · Peers · Options · More** in both the [tab bar and expanded layout](../../Floodlight/Inspector/TorrentInspectorView.swift). Move Trackers into [More](../../Floodlight/Inspector/TorrentInspectorSectionView.swift). Group all existing Options values into the five approved cards, initially read-only. Verify every value remains accessible and Trackers still loads and refreshes on expansion. Delivered in 0.13.0 (1051), with [internal TestFlight availability verified](https://github.com/jasontfox/floodlight/actions/runs/50556099195/job/155997120249) (`IN_BETA_TESTING`).
+2. [ ] **[Edit speed and connection limits](../features/torrent-limits/design.md).** Introduce the shared draft, numeric sheet, and save bar. Verify Unlimited and Custom round-trip for each supported limit, invalid input stays local, and Discard leaves Deluge unchanged. Test conflicts and interrupted saves before reusing the draft for switches.
 3. [ ] **Edit download behavior and queue settings.** Add the two download switches and Auto-managed to the same draft. Verify a mixed switch and limit edit survives tab changes, saves only the changed fields, and never affects another torrent.
 4. [ ] **Edit seeding behavior.** Add the ratio controls and Super seeding. Keep Seed mode informational. Verify the threshold and action depend on Stop at ratio, enabling automatic removal requires confirmation, and cancelling preserves the prior draft. Test removal and readback on disposable torrents.
 

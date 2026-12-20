@@ -3,17 +3,21 @@ import SwiftUI
 struct TorrentInspectorView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .footnote) private var tabFontSize: CGFloat = 13
     @State private var model: TorrentInspectorModel
     @State private var presentation = InspectorPresentation()
     @State private var selectedCategory: Category = .overview
     @State private var expandedCategory: Category? = .overview
+    @State private var optionEditor: TorrentOptionDraft.Editor?
     @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
+    let connection: ConnectionStore
+    let draft: TorrentOptionDraft
     let transfers: TorrentTransferActions
     let scope: TorrentTransferActions.Scope
     let initialTransferObservation: TorrentTransferActions.TransferObservation?
@@ -51,12 +55,15 @@ struct TorrentInspectorView: View {
         profileRevision: Int,
         transfers: TorrentTransferActions,
         initialTransferObservation: TorrentTransferActions.TransferObservation?,
+        draft: TorrentOptionDraft,
         isVisible: Bool,
         didClose: @escaping () -> Void
     ) {
         _model = State(initialValue: TorrentInspectorModel(
-            row: torrent, endpoint: endpoint, store: connection, profileRevision: profileRevision
+            row: torrent, endpoint: endpoint, store: connection, profileRevision: profileRevision, optionDraft: draft
         ))
+        self.connection = connection
+        self.draft = draft
         self.transfers = transfers
         scope = TorrentTransferActions.Scope(endpoint: endpoint, profileRevision: profileRevision)
         self.initialTransferObservation = initialTransferObservation
@@ -66,9 +73,10 @@ struct TorrentInspectorView: View {
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var active: Bool { isVisible && scenePhase == .active }
-    private var readsActive: Bool {
+    private var lifecycleAllowsReads: Bool {
         active && !transfers.isRunning && !transfers.requiresRemovalRefresh(for: model.hash)
     }
+    private var readsActive: Bool { lifecycleAllowsReads && !draft.isSaving }
 
     private var selectedSectionToRefresh: InspectorSection? {
         switch selectedCategory {
@@ -98,6 +106,7 @@ struct TorrentInspectorView: View {
                         Text("Torrent no longer available")
                             .font(.headline)
                             .accessibilityIdentifier("inspector-removed")
+                        optionFeedback
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
@@ -120,12 +129,23 @@ struct TorrentInspectorView: View {
         }
         .foregroundStyle(palette.primaryText)
         .background(palette.background.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !model.isRemoved && (draft.hasEdits || draft.requiresRefresh) {
+                optionActions
+            }
+        }
+        .sheet(item: $optionEditor) { editor in
+            TorrentOptionEditor(editor: editor, locale: locale) { desired in
+                guard !model.isRemoved, transfers.matchesCurrentScope(scope), readsActive else { return }
+                draft.stage(desired, from: editor, confirmed: model.confirmedValue(for: editor.option))
+            }
+        }
         .sheet(isPresented: $showsOriginalName) {
             TorrentNameSheet(model: model, isPresented: $showsOriginalName, canEdit: readsActive)
         }
         .sheet(item: $moveTarget) { move in
             TorrentStorageControls.MoveSheet(torrent: move.name, location: move.location) { destination in
-                guard !model.isRemoved, model.hash == move.id, transfers.matchesCurrentScope(move.scope),
+                guard !model.isRemoved, !draft.isSaving, model.hash == move.id, transfers.matchesCurrentScope(move.scope),
                       let current = model.downloadLocation,
                       TorrentStoragePath.matches(move.location, current),
                       TorrentStoragePath.canMove(from: current, to: destination) else { return }
@@ -138,13 +158,13 @@ struct TorrentInspectorView: View {
             presenting: removalConfirmation
         ) { confirmation in
             Button("Remove Torrent, Keep Data", role: .destructive) {
-                guard !model.isRemoved else { return }
+                guard !model.isRemoved, !draft.hasEdits, !draft.isSaving, !draft.requiresRefresh else { return }
                 transfers.remove(.keepData, id: confirmation.id, expectedScope: confirmation.scope)
             }
             .accessibilityIdentifier("inspector-remove-keep-data")
 
             Button("Remove Torrent and Delete Data", role: .destructive) {
-                guard !model.isRemoved else { return }
+                guard !model.isRemoved, !draft.hasEdits, !draft.isSaving, !draft.requiresRefresh else { return }
                 transfers.remove(.deleteData, id: confirmation.id, expectedScope: confirmation.scope)
             }
             .accessibilityIdentifier("inspector-remove-delete-data")
@@ -156,15 +176,21 @@ struct TorrentInspectorView: View {
         }
         .onChange(of: model.isRemoved) { _, isRemoved in
             if isRemoved {
+                optionEditor = nil
                 removalConfirmation = nil
                 moveTarget = nil
             }
         }
         .onChange(of: isVisible) { _, visible in
-            if !visible { showsOriginalName = false }
+            if !visible {
+                optionEditor = nil
+                showsOriginalName = false
+            }
         }
         .onChange(of: transfers.matchesCurrentScope(scope)) { _, matches in
             if !matches {
+                draft.invalidate()
+                optionEditor = nil
                 showsOriginalName = false
                 removalConfirmation = nil
                 moveTarget = nil
@@ -177,7 +203,7 @@ struct TorrentInspectorView: View {
         .onChange(of: transfers.storageObservation(for: model.hash), initial: true) { _, observation in
             if let observation { model.applyStorageObservation(observation.status) }
         }
-        .onChange(of: readsActive, initial: true) { _, isActive in
+        .onChange(of: lifecycleAllowsReads, initial: true) { _, isActive in
             if isActive {
                 model.resume()
             } else {
@@ -191,6 +217,122 @@ struct TorrentInspectorView: View {
         }
     }
 
+    private func refreshOverview() {
+        if draft.requiresRefresh {
+            model.refreshOptions()
+        } else {
+            model.refresh(.overview)
+        }
+    }
+
+    private func saveOptions() {
+        guard readsActive, !model.isRemoved, transfers.matchesCurrentScope(scope),
+              let edits = draft.startSaving() else { return }
+        model.suspendForOptionSubmission()
+        Task {
+            let result = await submitOptionsWhenReady(edits)
+            guard transfers.matchesCurrentScope(scope) else {
+                draft.invalidate()
+                return
+            }
+            model.applyOptionResult(result, requested: Set(edits.keys))
+        }
+    }
+
+    private func submitOptionsWhenReady(_ edits: [TorrentOption: TorrentOptionEdit]) async -> TorrentOptionResult {
+        let deadline = ContinuousClock().now + .seconds(13)
+        while transfers.matchesCurrentScope(scope) {
+            do {
+                return try await connection.submitOptions(
+                    edits, id: draft.hash, endpoint: draft.endpoint, profileRevision: draft.profileRevision
+                )
+            } catch ConnectionStore.StoreError.busy where ContinuousClock().now < deadline {
+                // Only the command gate can throw busy, before any request is dispatched.
+                do {
+                    try await Task.sleep(for: .milliseconds(150))
+                } catch {
+                    return .unsent(ConnectionStore.message(for: error))
+                }
+            } catch {
+                return .unsent(ConnectionStore.message(for: error))
+            }
+        }
+        return .unsent(String(localized: "The connection changed before saving."))
+    }
+
+    @ViewBuilder
+    private var optionFeedback: some View {
+        if let feedback = draft.feedback {
+            Text(feedback)
+                .font(.subheadline)
+                .foregroundStyle(palette.secondaryText)
+                .accessibilityIdentifier("inspector-options-feedback")
+        }
+    }
+
+    private var optionActions: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if draft.requiresRefresh {
+                Text(draft.mayHaveApplied
+                     ? "Deluge may already have applied changes. Refresh to check."
+                     : "Refresh to check the unavailable limits.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.secondaryText)
+            }
+            InspectorActionPair(stack: typeSize.isAccessibilitySize) {
+                if draft.hasEdits {
+                    Button {
+                        draft.discard()
+                    } label: {
+                        Text("Discard")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.accent)
+                    .disabled(draft.isSaving)
+                    .accessibilityIdentifier("inspector-options-discard")
+                }
+
+                if draft.requiresRefresh {
+                    Button {
+                        refreshOverview()
+                    } label: {
+                        if draft.isRefreshing {
+                            ProgressView("Refreshing…")
+                                .frame(minHeight: 44)
+                        } else {
+                            Text("Refresh")
+                                .frame(minHeight: 44)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!readsActive || draft.isRefreshing)
+                    .accessibilityIdentifier("inspector-options-recovery-refresh")
+                } else {
+                    Button(action: saveOptions) {
+                        if draft.isSaving {
+                            ProgressView("Saving…")
+                                .frame(minHeight: 44)
+                        } else {
+                            Text("Save Changes")
+                                .frame(minHeight: 44)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(palette.action)
+                    .foregroundStyle(palette.actionText)
+                    .disabled(!readsActive || !draft.canSave)
+                    .accessibilityIdentifier("inspector-options-save")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+    }
+
     private var navigationControls: some View {
         HStack {
             Button {
@@ -202,13 +344,14 @@ struct TorrentInspectorView: View {
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
+            .disabled(draft.isSaving)
             .accessibilityIdentifier("inspector-back")
 
             Spacer()
 
             if !model.isRemoved {
                 Button {
-                    model.refresh(.overview)
+                    refreshOverview()
                     if let section = selectedSectionToRefresh, section != .overview {
                         model.refresh(section)
                     }
@@ -218,7 +361,7 @@ struct TorrentInspectorView: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .disabled(!readsActive)
+                .disabled(!readsActive || draft.isRefreshing)
                 .accessibilityLabel("Refresh torrent")
                 .accessibilityIdentifier("inspector-refresh")
             }
@@ -254,6 +397,7 @@ struct TorrentInspectorView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open Full Name")
+            .disabled(draft.isSaving || model.isRemoved)
             .accessibilityIdentifier("inspector-full-name")
         }
     }
@@ -277,11 +421,11 @@ struct TorrentInspectorView: View {
 
                     if controls.isPresented {
                         InspectorActionPair(stack: typeSize.isAccessibilitySize) {
-                            controls
-                            removal
+                            controls.disabled(draft.isSaving || draft.isRefreshing)
+                            removal.disabled(draft.hasEdits || draft.isSaving || draft.requiresRefresh)
                         }
                     } else {
-                        removal
+                        removal.disabled(draft.hasEdits || draft.isSaving || draft.requiresRefresh)
                     }
                 }
             }
@@ -325,6 +469,7 @@ struct TorrentInspectorView: View {
                     Text(selectedCategory.title)
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
+                    optionFeedback
                     categoryContent(selectedCategory)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -361,6 +506,7 @@ struct TorrentInspectorView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 header
+                if expandedCategory == nil { optionFeedback }
                 ForEach(Category.allCases, id: \.self) { category in
                     continuousSection(category)
                         .id(category)
@@ -412,6 +558,7 @@ struct TorrentInspectorView: View {
             .accessibilityIdentifier("inspector-section-\(category.rawValue)")
 
             if expanded {
+                optionFeedback
                 categoryContent(category)
             }
         }
@@ -429,8 +576,11 @@ struct TorrentInspectorView: View {
     private func categoryContent(_ category: Category) -> some View {
         if let section = category.section {
             TorrentInspectorSectionView(
-                model: model, presentation: presentation, section: section
+                model: model, presentation: presentation, section: section,
+                draft: draft, canEditOptions: readsActive && !draft.isRefreshing,
+                editOption: { optionEditor = $0 }
             )
+            .disabled(draft.isSaving)
         } else {
             TorrentInspectorMoreView(
                 model: model,
@@ -438,13 +588,14 @@ struct TorrentInspectorView: View {
                 storageControls: TorrentStorageControls(model: model, actions: transfers, scope: scope, palette: palette) {
                     moveTarget = $0
                 },
-                showOriginalName: { showsOriginalName = true }
+                commandInProgress: draft.isSaving || draft.isRefreshing,
+                showOriginalName: { if !draft.isSaving { showsOriginalName = true } }
             )
         }
     }
 }
 
-private struct InspectorActionPair: Layout {
+struct InspectorActionPair: Layout {
     let stack: Bool
     private let spacing: CGFloat = 8
 

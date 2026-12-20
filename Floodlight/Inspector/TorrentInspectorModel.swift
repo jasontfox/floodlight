@@ -29,6 +29,7 @@ final class TorrentInspectorModel {
     private let readTorrent: Read
     private let matchesConnection: () -> Bool
     private let friendlyTitles: TorrentTitleStore?
+    private let optionDraft: TorrentOptionDraft?
 
     private var raw: [String: TorrentJSON] = [:]
     private var loadStates: [InspectorSection: InspectorLoadState] = [:]
@@ -46,6 +47,7 @@ final class TorrentInspectorModel {
     private(set) var isRemoved = false {
         didSet {
             if isRemoved != oldValue { titleRevision += 1 }
+            if isRemoved { optionDraft?.invalidate() }
         }
     }
     private(set) var files: [InspectorFile] = []
@@ -55,9 +57,12 @@ final class TorrentInspectorModel {
     private(set) var additional: [String: TorrentJSON]?
     private(set) var magnet: String?
 
-    convenience init(row: TorrentStatus, endpoint: URL, store: ConnectionStore, profileRevision: Int? = nil) {
+    convenience init(
+        row: TorrentStatus, endpoint: URL, store: ConnectionStore, profileRevision: Int? = nil,
+        optionDraft: TorrentOptionDraft? = nil
+    ) {
         let revision = profileRevision ?? store.profileRevision
-        self.init(row: row, endpoint: endpoint, friendlyTitles: store.friendlyTitles, read: { id, endpoint, read in
+        self.init(row: row, endpoint: endpoint, friendlyTitles: store.friendlyTitles, optionDraft: optionDraft, read: { id, endpoint, read in
             try await store.inspectTorrent(id: id, endpoint: endpoint, read: read)
         }, matchesConnection: {
             store.savedEndpoint?.baseURL == endpoint && store.profileRevision == revision
@@ -68,6 +73,7 @@ final class TorrentInspectorModel {
         row: TorrentStatus,
         endpoint: URL,
         friendlyTitles: TorrentTitleStore? = nil,
+        optionDraft: TorrentOptionDraft? = nil,
         read: @escaping Read,
         matchesConnection: @escaping () -> Bool = { true }
     ) {
@@ -77,6 +83,7 @@ final class TorrentInspectorModel {
         readTorrent = read
         self.matchesConnection = matchesConnection
         self.friendlyTitles = friendlyTitles
+        self.optionDraft = optionDraft
     }
 
     var originalName: String { raw["name"]?.inspectorString ?? row.name }
@@ -153,6 +160,43 @@ final class TorrentInspectorModel {
         pending.append(section)
         loadStates[section] = .loading
         startReading()
+    }
+
+    func confirmedValue(for option: TorrentOption) -> TorrentJSON? { raw[option.rawValue] }
+
+    func refreshOptions() {
+        guard !suspended, !isRemoved, matchesConnection(), optionDraft?.startRefreshing() == true else { return }
+        suspend()
+        pending.removeAll { $0 == .overview }
+        pending.insert(.overview, at: 0)
+        loadStates[.overview] = .loading
+        resume()
+    }
+
+    func suspendForOptionSubmission() {
+        let wasSuspended = suspended
+        suspend()
+        suspended = wasSuspended
+    }
+
+    func applyOptionResult(_ result: TorrentOptionResult, requested: Set<TorrentOption>) {
+        guard matchesConnection(), !isRemoved else { return }
+        defer { if !suspended, !isRemoved { resume() } }
+        optionDraft?.finish(result)
+        switch result {
+        case .conflict(let values), .invalidPreflight(let values, _):
+            for option in requested { raw[option.rawValue] = values[option.rawValue] }
+        case .verified(let values, _):
+            for option in requested {
+                if let value = values[option.rawValue], option.value(from: value) != nil {
+                    raw[option.rawValue] = value
+                }
+            }
+        case .removed:
+            applyTransferObservation(nil)
+        case .unsent, .unavailable, .uncertain:
+            break
+        }
     }
 
     func resume() {
@@ -269,7 +313,8 @@ final class TorrentInspectorModel {
     }
 
     private func startReading() {
-        guard task == nil, !suspended, !isRemoved, !pending.isEmpty, matchesConnection() else { return }
+        guard task == nil, !suspended, !isRemoved, optionDraft?.isSaving != true,
+              !pending.isEmpty, matchesConnection() else { return }
         task = Task { [weak self] in
             await self?.drain()
         }
@@ -299,6 +344,7 @@ final class TorrentInspectorModel {
                 return
             } catch DelugeError.methodUnavailable {
                 guard !Task.isCancelled, matchesConnection() else { return }
+                if section == .overview { optionDraft?.refreshFailed() }
                 let message = section == .metadata ? "Magnet link unavailable" : "This section is unsupported by the server."
                 loadStates[section] = .unsupported(message)
             } catch DelugeError.responseTooLarge {
@@ -306,6 +352,7 @@ final class TorrentInspectorModel {
                 loadStates[section] = .failed("Additional Fields exceeded the 32 MiB response limit.")
             } catch {
                 guard !Task.isCancelled, matchesConnection() else { return }
+                if section == .overview { optionDraft?.refreshFailed() }
                 loadStates[section] = .failed(ConnectionStore.message(for: error))
             }
             activeSection = nil
@@ -316,13 +363,20 @@ final class TorrentInspectorModel {
         switch section {
         case .overview:
             let keys = TorrentInspectorContent.overviewKeys
-            let values = try await status(keys)
+            let values = try await status(keys, requiresHash: optionDraft != nil)
             try checkCurrent()
-            let updated = preserveTransferFields ? keys.filter { !Self.transferKeys.contains($0) } : keys
+            let updated = keys.filter { key in
+                if preserveTransferFields && Self.transferKeys.contains(key) { return false }
+                if let option = TorrentOption(rawValue: key), optionDraft?.keepsLastConfirmedValue(for: option) == true {
+                    return values[key].flatMap { option.value(from: $0) } != nil
+                }
+                return true
+            }
             replaceScalars(in: updated, with: values)
             preserveTransferFields = false
             lastDownloadLocation = downloadLocation
             storageMetadata = nil
+            if optionDraft?.isRefreshing == true { optionDraft?.reconcileRefresh(values) }
         case .storage, .options:
             let keys = ["hash"] + TorrentInspectorContent.keys(for: TorrentInspectorContent.fields(for: section))
             replaceScalars(in: keys, with: try await status(keys))
@@ -423,7 +477,7 @@ final class TorrentInspectorModel {
         if !previous.utf8.elementsEqual(originalName.utf8) { titleRevision += 1 }
     }
 
-    private func status(_ keys: [String]) async throws -> [String: TorrentJSON] {
+    private func status(_ keys: [String], requiresHash: Bool = false) async throws -> [String: TorrentJSON] {
         let value: TorrentJSON
         do {
             value = try await read(.status(keys: keys))
@@ -436,7 +490,9 @@ final class TorrentInspectorModel {
             try await verifyMembership()
             throw ReadError.malformed
         }
-        if let returnedHash = object["hash"]?.inspectorText, returnedHash.caseInsensitiveCompare(hash) != .orderedSame {
+        if let returnedHash = object["hash"]?.inspectorText {
+            guard returnedHash.caseInsensitiveCompare(hash) == .orderedSame else { throw ReadError.malformed }
+        } else if requiresHash {
             throw ReadError.malformed
         }
         return object

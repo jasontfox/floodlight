@@ -246,6 +246,89 @@ actor DelugeClient {
         return TorrentStorageSubmission(outcome: outcome, baseline: status)
     }
 
+    func submitOptions(
+        _ edits: [TorrentOption: TorrentOptionEdit], id: String,
+        checkScope: @MainActor @Sendable () throws -> Void = {}
+    ) async throws -> TorrentOptionResult {
+        try await checkScope()
+        try Task.checkCancellation()
+        guard !id.isEmpty else { return .unsent("The torrent ID is missing.") }
+        guard !edits.isEmpty else { return .unsent("There are no changes to save.") }
+        guard !closed, authenticated, !connecting else {
+            return .unsent("The Deluge Web session expired.")
+        }
+
+        let options = edits.keys.sorted { $0.rawValue < $1.rawValue }
+        let keys = options.map(\.rawValue)
+        let status: [String: TorrentJSON]
+        do {
+            guard let current = try await scopedTorrentStatus(id: id, keys: keys, checkScope: checkScope) else {
+                return .removed
+            }
+            status = current
+        } catch {
+            try await checkScope()
+            try Task.checkCancellation()
+            if error is CancellationError { throw CancellationError() }
+            invalidateCommandSession(for: error)
+            return .unsent("Floodlight could not read the torrent’s current limits.")
+        }
+
+        var changes: [String: Any] = [:]
+        var hasConflict = false
+        for option in options {
+            let key = option.rawValue
+            guard let edit = edits[option], let reported = status[key],
+                  let current = option.value(from: reported),
+                  let baseline = option.value(from: edit.baseline),
+                  let desired = option.value(from: edit.desired), desired != .integer(0) else {
+                return .invalidPreflight(status, reason: "Refresh to check the current value for \(option.title).")
+            }
+            hasConflict = hasConflict || current != baseline
+            guard current != desired else { continue }
+            switch desired {
+            case .integer(let value): changes[key] = value
+            case .number(let value): changes[key] = value
+            default: break
+            }
+        }
+        if hasConflict { return .conflict(status) }
+        guard !changes.isEmpty else { return .verified(status, rejection: nil) }
+
+        let dispatch = try await dispatchCommand(
+            "core.set_torrent_options", params: [[id], changes], result: .null,
+            preparationFailure: "Floodlight could not prepare the limit changes.", checkScope: checkScope
+        )
+        try await checkScope()
+        let rejection: String?
+        switch dispatch {
+        case .unsent(let message):
+            return .unsent(message)
+        case .reply(.error(1, _)):
+            authenticated = false
+            return .verified([:], rejection: "The Deluge Web session expired.")
+        case .reply(.error(2, _)):
+            return .unavailable("Editing torrent limits is unavailable on the Deluge Web server.")
+        case .reply(.error(_, _)):
+            rejection = "Deluge rejected the limit changes."
+        case .reply(.success(true)):
+            rejection = nil
+        default:
+            return .uncertain("Floodlight could not confirm Deluge’s response to the limit changes.")
+        }
+
+        do {
+            guard let readback = try await scopedTorrentStatus(
+                id: id, keys: changes.keys.sorted(), checkScope: checkScope
+            ) else { return .removed }
+            return .verified(readback, rejection: rejection)
+        } catch {
+            try await checkScope()
+            invalidateCommandSession(for: error)
+            return .verified([:], rejection: rejection)
+        }
+    }
+
     func submitAdd(
         _ source: TorrentAddSource, downloadLocation: String?,
         checkScope: @MainActor @Sendable () throws -> Void = {}
@@ -367,6 +450,16 @@ actor DelugeClient {
     func storageStatus(
         id: String, checkScope: @MainActor @Sendable () throws -> Void = {}
     ) async throws -> TorrentStorageStatus? {
+        guard let fields = try await scopedTorrentStatus(
+            id: id, keys: TorrentStorageStatus.keys, checkScope: checkScope
+        ) else { return nil }
+        guard let status = TorrentStorageStatus(.object(fields)) else { throw DelugeError.unexpectedResponse }
+        return status
+    }
+
+    private func scopedTorrentStatus(
+        id: String, keys: [String], checkScope: @MainActor @Sendable () throws -> Void
+    ) async throws -> [String: TorrentJSON]? {
         try await checkScope()
         try Task.checkCancellation()
         guard !id.isEmpty else { throw DelugeError.unexpectedResponse }
@@ -374,25 +467,28 @@ actor DelugeClient {
 
         let value: TorrentJSON
         do {
-            value = try await readTorrent(id: id, read: .status(keys: TorrentStorageStatus.keys))
+            let statusKeys = keys.contains("hash") ? keys : ["hash"] + keys
+            value = try await readTorrent(id: id, read: .status(keys: statusKeys))
         } catch InspectorRPCFailure.daemonStatusUnknown {
-            return try await storageStatusAfterMissingRead(id: id, checkScope: checkScope)
+            try await confirmTorrentRemoval(id: id, checkScope: checkScope)
+            return nil
         }
 
         try await checkScope()
         try Task.checkCancellation()
         if value == .object([:]) {
-            return try await storageStatusAfterMissingRead(id: id, checkScope: checkScope)
+            try await confirmTorrentRemoval(id: id, checkScope: checkScope)
+            return nil
         }
-        guard let status = TorrentStorageStatus(value), status.hash == id else {
+        guard case .object(let fields) = value, fields["hash"] == .string(id) else {
             throw DelugeError.unexpectedResponse
         }
-        return status
+        return fields.filter { keys.contains($0.key) }
     }
 
-    private func storageStatusAfterMissingRead(
+    private func confirmTorrentRemoval(
         id: String, checkScope: @MainActor @Sendable () throws -> Void
-    ) async throws -> TorrentStorageStatus? {
+    ) async throws {
         try await checkScope()
         try Task.checkCancellation()
         let value = try await inspectTorrent(id: id, read: .membership)
@@ -404,7 +500,6 @@ actor DelugeClient {
               !ids.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) else {
             throw DelugeError.unexpectedResponse
         }
-        return nil
     }
 
     private func invalidateCommandSession(for error: Error) {
