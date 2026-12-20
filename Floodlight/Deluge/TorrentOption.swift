@@ -17,6 +17,7 @@ enum TorrentOption: String, CaseIterable, Sendable {
     private var countRange: ClosedRange<Int64> { (self == .connections ? 2 : 1)...16777214 }
 
     var isSpeed: Bool { self == .downloadSpeed || self == .uploadSpeed }
+    var isCount: Bool { self == .connections || self == .uploadSlots }
 
     var isSwitch: Bool {
         switch self {
@@ -52,16 +53,15 @@ enum TorrentOption: String, CaseIterable, Sendable {
         }
     }
 
-    var rangeHint: String {
+    func rangeHint(locale: Locale) -> String {
         guard !isSwitch, self != .ratioRule else { return "" }
-        let locale = Locale.current
         if isSpeed {
             let minimum = display(.number(Double(Self.speedRange.lowerBound)), locale: locale)
             let maximum = display(.number(Double(Self.speedRange.upperBound)), locale: locale)
             return String(localized: "Enter a value from \(minimum) to \(maximum).")
         }
-        let minimum = display(.integer(countRange.lowerBound), locale: locale)
-        let maximum = display(.integer(countRange.upperBound), locale: locale)
+        let minimum = countRange.lowerBound.formatted(.number.locale(locale))
+        let maximum = countRange.upperBound.formatted(.number.locale(locale))
         return String(localized: "Enter a whole number from \(minimum) to \(maximum).")
     }
 
@@ -98,6 +98,17 @@ enum TorrentOption: String, CaseIterable, Sendable {
         }
         guard let value = Int64(decimal), countRange.contains(value) else { return nil }
         return .integer(value)
+    }
+
+    func steppedCount(_ text: String, by delta: Int64, locale: Locale) -> String? {
+        guard isCount, delta == -1 || delta == 1 else { return nil }
+        if text.isEmpty {
+            return delta == 1 ? display(.integer(countRange.lowerBound), locale: locale) : nil
+        }
+        guard case .integer(let value)? = parse(text, locale: locale) else { return nil }
+        let next = value + delta
+        guard countRange.contains(next) else { return nil }
+        return display(.integer(next), locale: locale)
     }
 
     static func decimalDigits(in text: String, separator: String?) -> String? {

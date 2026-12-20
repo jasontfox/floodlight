@@ -4,7 +4,7 @@
 
 ## Delivered increments
 
-The final [0.16.0 release](https://github.com/jasontfox/floodlight/releases/tag/v0.16.0) includes all four increments. The [hosted simulator run](https://github.com/jasontfox/floodlight/actions/runs/50566090123) and the Mac simulator both passed 165 tests. Six additional simulator scenarios covered the seeding controls, cancellation, conflicts, recovery and disappearance. On isolated Deluge 2.2.0, automatic removal preserved the downloaded bytes and left the neighboring torrent unchanged. Physical iPhone validation has not yet been reported.
+The final [0.16.0 release](https://github.com/jasontfox/floodlight/releases/tag/v0.16.0) includes all four increments. The [hosted simulator run](https://github.com/jasontfox/floodlight/actions/runs/50566090123) and the Mac simulator both passed 165 tests. Six additional simulator scenarios covered the seeding controls, cancellation, conflicts, recovery and disappearance. On isolated Deluge 2.2.0, automatic removal preserved the downloaded bytes and left the neighboring torrent unchanged. Jason confirmed successful iPhone testing of 0.16.0 (1063).
 
 1. [x] **Reorganize Torrent Details.** Use **Overview · Files · Peers · Options · More** in both the [tab bar and expanded layout](../../Floodlight/Inspector/TorrentInspectorView.swift). Move Trackers into [More](../../Floodlight/Inspector/TorrentInspectorSectionView.swift). Group all existing Options values into the five approved cards, initially read-only. Verify every value remains accessible and Trackers still loads and refreshes on expansion. Delivered in 0.13.0 (1051), with [internal TestFlight availability verified](https://github.com/jasontfox/floodlight/actions/runs/50556099195/job/155997120249) (`IN_BETA_TESTING`).
 2. [x] **[Edit speed and connection limits](../features/torrent-limits/design.md).** Introduce the shared draft, numeric sheet, and save bar. Verify Unlimited and Custom round-trip for each supported limit, invalid input stays local, and Discard leaves Deluge unchanged. Test conflicts and interrupted saves before reusing the draft for switches. Delivered in [0.14.0 (1056)](https://github.com/jasontfox/floodlight/actions/runs/50560548679), verified in internal TestFlight.
@@ -18,7 +18,7 @@ Jason approved the [Options mock-up](../features/torrent-detail-options/options.
 | Card | Controls |
 | --- | --- |
 | Speed limits | Download and upload speed limit rows with values in KiB/s. |
-| Connections | Connection limit and upload slot limit rows. |
+| Connections | In Custom mode, type a connection or upload slot limit or use the [approved − and + buttons](../features/torrent-limits/count-controls.png) to change the value by one. Disable each button at its corresponding bound. |
 | Download behavior | Sequential download and Prioritize first and last pieces switches. |
 | Queue | Auto-managed switch. |
 | Seeding | Stop at ratio switch. When enabled, edit the decimal threshold and choose Pause or Remove from the **At ratio** menu. Include a Super seeding switch and show Seed mode as status. |

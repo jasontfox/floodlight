@@ -133,6 +133,48 @@ final class TorrentOptionTests: XCTestCase {
         }
     }
 
+    func testCountSteppingStartsAtMinimumAndStopsAtBounds() {
+        for (option, minimum) in [(TorrentOption.connections, "2"), (.uploadSlots, "1")] {
+            XCTAssertEqual(option.steppedCount("", by: 1, locale: english), minimum)
+            XCTAssertNil(option.steppedCount("", by: -1, locale: english))
+            XCTAssertNil(option.steppedCount(minimum, by: -1, locale: english))
+            XCTAssertEqual(option.steppedCount("16777213", by: 1, locale: english), "16777214")
+            XCTAssertNil(option.steppedCount("16777214", by: 1, locale: english))
+            XCTAssertEqual(option.steppedCount("16777214", by: -1, locale: english), "16777213")
+        }
+    }
+
+    func testCountSteppingParsesAndDisplaysLocalizedDigits() {
+        let arabic = Locale(identifier: "ar_EG@numbers=arab")
+        for option in [TorrentOption.connections, .uploadSlots] {
+            XCTAssertEqual(option.steppedCount("١٠", by: 1, locale: arabic), "١١")
+            XCTAssertEqual(option.steppedCount("١٠", by: -1, locale: arabic), "٩")
+        }
+    }
+
+    func testCountSteppingRejectsInvalidInputAndUnsupportedDeltas() {
+        for option in [TorrentOption.connections, .uploadSlots] {
+            for input in [" ", "0", "-1", "2,5", "2.5", "2x", "16777215", "99999999999999999999999999"] {
+                XCTAssertNil(option.steppedCount(input, by: 1, locale: french), input)
+                XCTAssertNil(option.steppedCount(input, by: -1, locale: french), input)
+            }
+            for delta in [Int64.min, -2, 0, 2, Int64.max] {
+                XCTAssertNil(option.steppedCount("10", by: delta, locale: english))
+            }
+        }
+    }
+
+    func testCountSteppingIsUnavailableForOtherOptions() {
+        for option in TorrentOption.allCases where option != .connections && option != .uploadSlots {
+            XCTAssertNil(option.steppedCount("", by: 1, locale: english), option.rawValue)
+            XCTAssertNil(option.steppedCount("10", by: -1, locale: english), option.rawValue)
+        }
+        for option in [TorrentOption.downloadSpeed, .uploadSpeed] {
+            XCTAssertEqual(option.parse("2,5", locale: french), .number(2.5))
+        }
+        XCTAssertEqual(TorrentRatioRule.parse("2,5", locale: french), 2.5)
+    }
+
     func testReadbackNormalizesSpeedAndPreservesDistinctUnlimitedBaselines() {
         let speed = TorrentOption.downloadSpeed
         XCTAssertEqual(speed.value(from: .number(3.14)), .number(Double(Float(3.14))))
