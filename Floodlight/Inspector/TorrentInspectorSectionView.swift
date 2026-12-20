@@ -96,6 +96,7 @@ struct TorrentInspectorSectionView: View {
     var draft: TorrentOptionDraft?
     var canEditOptions = false
     var editOption: (TorrentOptionDraft.Editor) -> Void = { _ in }
+    var stageOption: (TorrentJSON, TorrentOptionDraft.Editor) -> Void = { _, _ in }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
 
@@ -226,7 +227,7 @@ struct TorrentInspectorSectionView: View {
                         .padding(.horizontal, 12)
                         .accessibilityAddTraits(.isHeader)
                     if let draft, group.fields.allSatisfy({ TorrentOption(rawValue: $0.key) != nil }) {
-                        limitRows(group.fields, draft: draft)
+                        optionRows(group.fields, draft: draft)
                     } else {
                         InspectorFieldsView(fields: model.rows(group.fields))
                             .textSelection(.enabled)
@@ -236,38 +237,12 @@ struct TorrentInspectorSectionView: View {
         }
     }
 
-    private func limitRows(_ fields: [InspectorScalar], draft: TorrentOptionDraft) -> some View {
+    private func optionRows(_ fields: [InspectorScalar], draft: TorrentOptionDraft) -> some View {
         VStack(spacing: 0) {
-            ForEach(fields.compactMap { TorrentOption(rawValue: $0.key) }, id: \.self) { option in
-                if option.rawValue != fields.first?.key { Divider() }
-                let confirmed = model.confirmedValue(for: option)
-                let staged = draft.edits[option]?.desired
-                let value = option.inspectorDisplay(staged ?? confirmed, locale: locale)
-                let editor = confirmed.flatMap { draft.beginEdit(option, confirmed: $0) }
-                VStack(alignment: .leading, spacing: 4) {
-                    if canEditOptions, let editor {
-                        Button {
-                            editOption(editor)
-                        } label: {
-                            limitLabel(option, value: value, staged: staged != nil, editable: true)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("inspector-field-\(option.rawValue)")
-                    } else {
-                        limitLabel(option, value: value, staged: staged != nil, editable: false)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("inspector-field-\(option.rawValue)")
-                    }
-                    if let server = draft.conflicts[option] {
-                        conflict(option, server: server, draft: draft)
-                    } else if let confirmed, confirmed.inspectorNumber != nil, option.value(from: confirmed) == nil {
-                        Text("Unsupported for editing")
-                            .font(.footnote)
-                            .foregroundStyle(palette.secondaryText)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
-                    }
+            ForEach(fields, id: \.key) { field in
+                if let option = TorrentOption(rawValue: field.key) {
+                    if field.key != fields.first?.key { Divider() }
+                    optionRow(option, field: field, draft: draft)
                 }
             }
         }
@@ -280,7 +255,94 @@ struct TorrentInspectorSectionView: View {
         }
     }
 
-    private func limitLabel(_ option: TorrentOption, value: String, staged: Bool, editable: Bool) -> some View {
+    private func optionRow(_ option: TorrentOption, field: InspectorScalar, draft: TorrentOptionDraft) -> some View {
+        let confirmed = model.confirmedValue(for: option)
+        let staged = draft.edits[option]?.desired
+        let reported = option.isSwitch ? model.reportedSwitchValue(for: field) : confirmed
+        let value = option.inspectorDisplay(staged ?? reported, locale: locale)
+        let dependencySatisfied = model.optionDependencySatisfied(option)
+        let editor = confirmed.flatMap { draft.beginEdit(option, confirmed: $0) }
+        let showsUnsupportedValue = option.isSwitch
+            ? reported != nil && confirmed?.inspectorBool == nil
+            : confirmed?.inspectorNumber != nil && confirmed.flatMap { option.value(from: $0) } == nil
+        let fieldID = "inspector-field-\(option.rawValue)"
+        return VStack(alignment: .leading, spacing: 4) {
+            if canEditOptions, dependencySatisfied, let editor {
+                if option.isSwitch {
+                    optionSwitch(editor, staged: staged != nil)
+                        .accessibilityIdentifier(fieldID)
+                } else {
+                    Button {
+                        editOption(editor)
+                    } label: {
+                        optionLabel(option, value: value, staged: staged != nil, editable: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(fieldID)
+                }
+            } else {
+                optionLabel(option, value: value, staged: staged != nil, editable: false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(fieldID)
+            }
+            if !dependencySatisfied {
+                optionNote("Available after Deluge receives torrent metadata.")
+                    .accessibilityIdentifier("inspector-option-metadata-\(option.rawValue)")
+            }
+            if let server = draft.conflicts[option] {
+                conflict(option, server: server, draft: draft)
+            } else if dependencySatisfied, showsUnsupportedValue {
+                optionNote("Unsupported for editing")
+            }
+        }
+    }
+
+    private func optionSwitch(_ editor: TorrentOptionDraft.Editor, staged: Bool) -> some View {
+        let title = Text(editor.option.title)
+        let binding = Binding(
+            get: { editor.value.inspectorBool == true },
+            set: { stageOption(.bool($0), editor) }
+        )
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 3) {
+                title
+                    .font(.subheadline)
+                    .foregroundStyle(palette.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if staged {
+                    Text("Unsaved")
+                        .font(.footnote)
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+
+            Toggle(isOn: binding) { title }
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .tint(palette.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel(title)
+                .accessibilityHint(staged ? Text("Unsaved") : Text(""))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+    }
+
+    private func optionNote(_ message: LocalizedStringKey) -> some View {
+        Text(message)
+            .font(.footnote)
+            .foregroundStyle(palette.secondaryText)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+    }
+
+    private func optionLabel(_ option: TorrentOption, value: String, staged: Bool, editable: Bool) -> some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))

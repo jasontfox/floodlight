@@ -84,12 +84,12 @@ final class TorrentOptionDraft {
                     ? String(localized: "Deluge already has some entered values. Save to apply the remaining changes.")
                     : String(localized: "Deluge already has the entered values.")
             } else {
-                feedback = String(localized: "Deluge changed one or more limits. Review the changes before saving.")
+                feedback = String(localized: "Deluge changed one or more options. Review the changes before saving.")
             }
         case .invalidPreflight(let values, let reason):
             reconcile(values)
             recovery = edits.filter { option, _ in
-                values[option.rawValue].flatMap { option.value(from: $0) } == nil
+                confirmedValue(for: option, in: values) == nil
             }
             feedback = reason
         case .verified(let values, let rejection):
@@ -99,12 +99,12 @@ final class TorrentOptionDraft {
             mayHaveApplied = requiresRefresh
             if let rejection {
                 feedback = requiresRefresh
-                    ? String(localized: "Deluge rejected the request: \(rejection) Refresh to verify the remaining limits.")
-                    : String(localized: "All requested limits were verified. Deluge reported an error: \(rejection)")
+                    ? String(localized: "Deluge rejected the request: \(rejection) Refresh to verify the remaining options.")
+                    : String(localized: "All requested options were verified. Deluge reported an error: \(rejection)")
             } else if requiresRefresh {
-                feedback = String(localized: "Some limits could not be verified. Refresh to check what Deluge applied.")
+                feedback = String(localized: "Some options could not be verified. Refresh to check what Deluge applied.")
             } else {
-                feedback = String(localized: "Limits saved and verified.")
+                feedback = String(localized: "Options saved and verified.")
             }
         case .unsent(let reason):
             feedback = reason
@@ -149,12 +149,12 @@ final class TorrentOptionDraft {
         isRefreshing = false
         reconcile(values)
         let verified = recovery.allSatisfy { option, edit in
-            values[option.rawValue].flatMap { option.value(from: $0) } == edit.desired
+            confirmedValue(for: option, in: values) == edit.desired
         }
         guard recovery.keys.allSatisfy({ option in
-            values[option.rawValue].flatMap { option.value(from: $0) } != nil
+            confirmedValue(for: option, in: values) != nil
         }) else {
-            feedback = String(localized: "Some limits are still unavailable. Refresh to try again.")
+            feedback = String(localized: "Some options are still unavailable. Refresh to try again.")
             return
         }
         recovery.removeAll()
@@ -162,16 +162,16 @@ final class TorrentOptionDraft {
         if !conflicts.isEmpty {
             feedback = String(localized: "Review the changes Deluge reported before saving.")
         } else if verified && !hasEdits {
-            feedback = String(localized: "Limits verified.")
+            feedback = String(localized: "Options verified.")
         } else {
-            feedback = String(localized: "Limits refreshed from Deluge.")
+            feedback = String(localized: "Options refreshed from Deluge.")
         }
     }
 
     func refreshFailed() {
         guard isRefreshing else { return }
         isRefreshing = false
-        feedback = String(localized: "Could not refresh limits.")
+        feedback = String(localized: "Could not refresh options.")
     }
 
     func invalidate() {
@@ -189,7 +189,7 @@ final class TorrentOptionDraft {
 
     private func reconcile(_ values: [String: TorrentJSON]) {
         for (option, edit) in edits {
-            guard let raw = values[option.rawValue], let value = option.value(from: raw) else { continue }
+            guard let value = confirmedValue(for: option, in: values) else { continue }
             if value == edit.desired {
                 edits[option] = nil
                 conflicts[option] = nil
@@ -197,5 +197,10 @@ final class TorrentOptionDraft {
                 conflicts[option] = value == edit.baseline ? nil : value
             }
         }
+    }
+
+    private func confirmedValue(for option: TorrentOption, in values: [String: TorrentJSON]) -> TorrentJSON? {
+        guard option.dependencySatisfied(in: values) else { return nil }
+        return values[option.rawValue].flatMap { option.value(from: $0) }
     }
 }

@@ -164,6 +164,12 @@ final class TorrentInspectorModel {
 
     func confirmedValue(for option: TorrentOption) -> TorrentJSON? { raw[option.rawValue] }
 
+    func reportedSwitchValue(for field: InspectorScalar) -> TorrentJSON? {
+        field.value(in: raw)?.inspectorBool.map(TorrentJSON.bool)
+    }
+
+    func optionDependencySatisfied(_ option: TorrentOption) -> Bool { option.dependencySatisfied(in: raw) }
+
     func refreshOptions() {
         guard !suspended, !isRemoved, matchesConnection(), optionDraft?.startRefreshing() == true else { return }
         suspend()
@@ -186,9 +192,16 @@ final class TorrentInspectorModel {
         switch result {
         case .conflict(let values), .invalidPreflight(let values, _):
             for option in requested { raw[option.rawValue] = values[option.rawValue] }
+            if requested.contains(.prioritizeFirstLast) {
+                raw[TorrentOption.pieceCountKey] = values[TorrentOption.pieceCountKey]
+            }
         case .verified(let values, _):
+            if requested.contains(.prioritizeFirstLast) {
+                raw[TorrentOption.pieceCountKey] = values[TorrentOption.pieceCountKey]
+            }
             for option in requested {
-                if let value = values[option.rawValue], option.value(from: value) != nil {
+                if let value = values[option.rawValue], option.value(from: value) != nil,
+                   option.dependencySatisfied(in: values) {
                     raw[option.rawValue] = value
                 }
             }
@@ -368,7 +381,8 @@ final class TorrentInspectorModel {
             let updated = keys.filter { key in
                 if preserveTransferFields && Self.transferKeys.contains(key) { return false }
                 if let option = TorrentOption(rawValue: key), optionDraft?.keepsLastConfirmedValue(for: option) == true {
-                    return values[key].flatMap { option.value(from: $0) } != nil
+                    return option.dependencySatisfied(in: values)
+                        && values[key].flatMap { option.value(from: $0) } != nil
                 }
                 return true
             }

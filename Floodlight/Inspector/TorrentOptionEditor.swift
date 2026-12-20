@@ -4,6 +4,9 @@ extension TorrentOption {
     func inspectorDisplay(_ raw: TorrentJSON?, locale: Locale) -> String {
         guard let raw else { return InspectorFormat.unavailable }
         let supported = value(from: raw)
+        if isSwitch {
+            return supported.map { display($0, locale: locale) } ?? InspectorFormat.unavailable
+        }
         if supported == .integer(-1) || supported == .integer(0) {
             return String(localized: "Unlimited")
         }
@@ -39,6 +42,7 @@ struct TorrentOptionEditor: View {
         case .uploadSpeed: String(localized: "Upload limit")
         case .connections: String(localized: "Connections")
         case .uploadSlots: String(localized: "Upload slots")
+        case .sequentialDownload, .prioritizeFirstLast, .autoManaged: option.title
         }
     }
 
