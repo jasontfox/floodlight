@@ -143,13 +143,18 @@ jobs:
             echo "Expected iOS SDK $TESTFLIGHT_IOS_SDK." >&2
             exit 1
           fi
+          python3 -B .github/scripts/simulator-timing.py selection-start || true
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          python3 -B .github/scripts/simulator-timing.py selection-finish || true
           printf 'simulator_id=%s\n' "$simulator_id" >> "$GITHUB_OUTPUT"
           # The simulator app needs a code signature to use Keychain.
+          # Forward the original output if the timing observer exits early.
+          set -o pipefail
           xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
             -destination "platform=iOS Simulator,id=$simulator_id" \
             -resultBundlePath "$RUNNER_TEMP/floodlight-simulator.xcresult" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
+            { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || exit "${PIPESTATUS[0]}"
       # A recording error keeps this run from supplying proof for future runs.
       - name: Record simulator evidence
         id: evidence
