@@ -1,0 +1,163 @@
+name: Simulator startup trial
+
+on:
+  push:
+    branches: ["feature/simulator-startup"]
+    paths: [".github/workflows/simulator-startup-trial.yml"]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: "/Applications/Xcode_27.2.app/Contents/Developer"
+  TESTFLIGHT_XCODE_FLAG: "-project"
+  TESTFLIGHT_XCODE_CONTAINER: "Floodlight.xcodeproj"
+  TESTFLIGHT_SCHEME: "Floodlight"
+  TESTFLIGHT_SIMULATOR_IOS: "27.2"
+  TESTFLIGHT_SIMULATOR_NAME: "iPhone 17e"
+  TESTFLIGHT_SIMULATOR_TYPE: "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"
+
+jobs:
+  trial:
+    name: Trial ${{ matrix.pair }} / ${{ matrix.arm }}
+    if: >-
+      github.repository == 'jasontfox/floodlight' &&
+      github.repository_id == '1497293456' &&
+      github.ref == 'refs/heads/feature/simulator-startup'
+    runs-on: "xcode-27"
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1, 2, 3]
+        arm: [control, candidate]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test on iOS simulator
+        id: simulator
+        env:
+          TESTFLIGHT_XCODE_BUILD: "27B52"
+          TESTFLIGHT_IOS_SDK: "27.2"
+          TRIAL_ARM: ${{ matrix.arm }}
+        run: |
+          checkout_tree="$(git rev-parse 'HEAD^{tree}')"
+          printf 'checkout_tree=%s\n' "$checkout_tree" >> "$GITHUB_OUTPUT"
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          if [[ -n "$TESTFLIGHT_XCODE_BUILD" ]] && ! grep -Fxq "Build version $TESTFLIGHT_XCODE_BUILD" <<< "$xcode_version"; then
+            echo "Expected Xcode build $TESTFLIGHT_XCODE_BUILD." >&2
+            exit 1
+          fi
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf 'iOS SDK %s\n' "$sdk_version"
+          if [[ -n "$TESTFLIGHT_IOS_SDK" && "$sdk_version" != "$TESTFLIGHT_IOS_SDK" ]]; then
+            echo "Expected iOS SDK $TESTFLIGHT_IOS_SDK." >&2
+            exit 1
+          fi
+          python3 -B .github/scripts/simulator-timing.py selection-start || true
+          simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          python3 -B .github/scripts/simulator-timing.py selection-finish || true
+          printf 'simulator_id=%s\n' "$simulator_id" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          states = [d["state"] for group in devices.values() for d in group if d["udid"] == sys.argv[1]]
+          if states != ["Shutdown"]:
+              raise SystemExit("Selected simulator did not start in Shutdown")
+          print("Initial simulator state: Shutdown")
+          ' "$simulator_id"
+
+          result_bundle="$RUNNER_TEMP/floodlight-simulator.xcresult"
+          boot_pid=""
+          if [[ "$TRIAL_ARM" == candidate ]]; then
+            python3 -c '
+          from datetime import datetime, timezone
+          import subprocess, sys
+
+          requested_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+          print(f"Trial boot requested at {requested_at}", flush=True)
+          try:
+              sys.exit(subprocess.run(["xcrun", "simctl", "boot", sys.argv[1]], timeout=30).returncode)
+          except subprocess.TimeoutExpired:
+              print("Optional boot request timed out", file=sys.stderr)
+              sys.exit(124)
+          ' "$simulator_id" &
+            boot_pid=$!
+          fi
+
+          # The simulator app needs a code signature to use Keychain.
+          # Forward the original output if the timing observer exits early.
+          set -o pipefail
+          test_status=0
+          xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$result_bundle" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
+            { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || test_status=${PIPESTATUS[0]}
+          if [[ -n "$boot_pid" ]]; then
+            boot_status=0
+            wait "$boot_pid" || boot_status=$?
+            printf 'boot_status=%s\n' "$boot_status" >> "$GITHUB_OUTPUT"
+            printf 'Optional boot exit status: %s\n' "$boot_status" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 -B .github/scripts/simulator-timing.py install "$result_bundle" || true
+          exit "$test_status"
+      - name: Record simulator evidence
+        id: evidence
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.simulator_id }}
+        run: |
+          python3 .github/scripts/simulator_evidence.py record --kind hosted --suite full \
+            --result "$RUNNER_TEMP/floodlight-simulator.xcresult" --simulator-id "$SIMULATOR_ID" \
+            --output "$RUNNER_TEMP/simulator-startup-trial-evidence.json"
+      - name: Upload simulator evidence
+        id: upload
+        if: success() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-startup-trial-${{ github.run_attempt }}-${{ matrix.pair }}-${{ matrix.arm }}
+          path: ${{ runner.temp }}/simulator-startup-trial-evidence.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Record proof completion
+        if: steps.upload.outcome == 'success'
+        run: |
+          printf 'Trial proof uploaded at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Shut down selected simulator
+        if: always() && steps.simulator.outputs.simulator_id != ''
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.simulator_id }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, subprocess, time
+
+          simulator_id = os.environ["SIMULATOR_ID"]
+          shutdown = subprocess.run(["xcrun", "simctl", "shutdown", simulator_id], timeout=30)
+          for _ in range(15):
+              inventory = json.loads(subprocess.check_output(
+                  ["xcrun", "simctl", "list", "devices", "--json"], timeout=5,
+              ))
+              states = [
+                  device["state"]
+                  for group in inventory["devices"].values()
+                  for device in group
+                  if device["udid"] == simulator_id
+              ]
+              if states == ["Shutdown"]:
+                  print(f"Simulator cleanup verified (shutdown command exit {shutdown.returncode})")
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit("Simulator cleanup could not verify Shutdown")
+          PYTHON
+      - name: Require successful candidate boot request
+        if: always() && matrix.arm == 'candidate'
+        env:
+          BOOT_STATUS: ${{ steps.simulator.outputs.boot_status }}
+        run: test "$BOOT_STATUS" = 0
