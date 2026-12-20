@@ -69,7 +69,7 @@ enum TorrentOption: String, Sendable {
         }
         guard hasDigit else { return nil }
         if isSpeed {
-            guard let value = Float(decimal) else { return nil }
+            guard Self.isWithinSpeedBounds(decimal), let value = Float(decimal) else { return nil }
             return normalizedSpeed(value)
         }
         guard let value = Int64(decimal), countRange.contains(value) else { return nil }
@@ -80,7 +80,14 @@ enum TorrentOption: String, Sendable {
         let number: NSNumber
         switch value {
         case .integer(let value): number = NSNumber(value: value)
-        case .number(let value) where value.isFinite: number = NSNumber(value: value)
+        case .number(let value) where value.isFinite:
+            let speed = Float(value)
+            if isSpeed, Double(speed) == value,
+               Self.speedRange.contains(speed), speed != Self.speedRange.upperBound {
+                number = NSDecimalNumber(string: String(speed), locale: Locale(identifier: "en_US_POSIX"))
+            } else {
+                number = NSNumber(value: value)
+            }
         default: return ""
         }
         let formatter = NumberFormatter()
@@ -90,6 +97,20 @@ enum TorrentOption: String, Sendable {
         // Float32 values in the supported range round trip with this precision.
         formatter.maximumFractionDigits = 13
         return formatter.string(from: number) ?? number.stringValue
+    }
+
+    private static func isWithinSpeedBounds(_ decimal: String) -> Bool {
+        let parts = decimal.split(separator: ".", omittingEmptySubsequences: false)
+        let significantWhole = parts[0].drop(while: { $0 == "0" })
+        guard let whole = Int(significantWhole.isEmpty ? "0" : significantWhole), whole <= 2097151 else {
+            return false
+        }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        // Removing trailing zeros makes lexical ordering on the fractional digits exact.
+        let significantFraction = String(fraction.reversed().drop(while: { $0 == "0" }).reversed())
+        if whole == 0 { return significantFraction >= "0009765625" }
+        if whole == 2097151 { return significantFraction <= "875" }
+        return true
     }
 
     private func normalizedSpeed(_ value: Float) -> TorrentJSON? {
