@@ -1,0 +1,13 @@
+2026-12-20 03:13:34.214371+0000 FloodlightUITests-Runner[16678:47780] [Default] Running tests...
+Test Suite 'FloodlightTests.xctest' passed at 2026-12-20 03:17:55.768.
+	 Executed 164 tests, with 0 failures (0 unexpected) in 33.304 (35.620) seconds
+Testing failed:
+
+Test session results, code coverage, and logs:
+	/fixture/runner-temp/floodlight-simulator.xcresult
+
+	FloodlightUITests-Runner (16678) encountered an error (The test runner crashed while preparing to run tests: FloodlightUITests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:])
+
+** TEST FAILED **
+
+Testing started

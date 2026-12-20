@@ -1,0 +1,12 @@
+FloodlightUITests.swift:238: error: -[FloodlightUITests.FloodlightUITests testAppearanceSelectionSurvivesRelaunch] : Failed to launch <XCUIApplicationImpl: 0x0 io.github.jasontfox.floodlight at /fixture/Floodlight.app> via Xcode: Timed out while launching application via Xcode.
+Test Suite 'FloodlightTests.xctest' passed at 2026-12-20 06:12:58.798.
+	 Executed 164 tests, with 0 failures (0 unexpected) in 33.281 (33.602) seconds
+Test session results, code coverage, and logs:
+	/fixture/runner-temp/floodlight-simulator.xcresult
+
+Failing tests:
+	FloodlightUITests.testAppearanceSelectionSurvivesRelaunch()
+
+** TEST FAILED **
+
+Testing started
