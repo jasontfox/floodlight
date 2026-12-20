@@ -1,8 +1,42 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Floodlight
 
 final class TorrentInspectorTests: XCTestCase {
+    func testBackSwipeCompletesAtInwardThreshold() {
+        XCTAssertTrue(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: 64, height: 16), layoutDirection: .leftToRight
+        ))
+    }
+
+    func testBackSwipeCancelsShortAndOutwardDrags() {
+        XCTAssertFalse(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: 63, height: 0), layoutDirection: .leftToRight
+        ))
+        XCTAssertFalse(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: -80, height: 0), layoutDirection: .leftToRight
+        ))
+    }
+
+    func testBackSwipeCancelsVerticalAndDiagonalDrags() {
+        XCTAssertFalse(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: 80, height: -100), layoutDirection: .leftToRight
+        ))
+        XCTAssertFalse(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: 80, height: 80), layoutDirection: .leftToRight
+        ))
+    }
+
+    func testBackSwipeMirrorsInRightToLeftLayout() {
+        XCTAssertTrue(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: -64, height: 16), layoutDirection: .rightToLeft
+        ))
+        XCTAssertFalse(TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: 80, height: 0), layoutDirection: .rightToLeft
+        ))
+    }
+
     func testSummaryCombinesDownloadedAmountAndLocalizedPercentage() throws {
         let amount = InspectorFormat.bytes(6_871_947_674)
         let progress = 65.3
