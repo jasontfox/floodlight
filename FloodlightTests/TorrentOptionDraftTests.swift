@@ -4,6 +4,59 @@ import XCTest
 
 @MainActor
 final class TorrentOptionDraftTests: XCTestCase {
+    func testSwitchToggleBackRemovesOnlyThatEdit() throws {
+        let draft = try makeDraft()
+        try stage(.connections, baseline: .integer(10), desired: .integer(20), in: draft)
+        try stage(.autoManaged, baseline: .bool(true), desired: .bool(false), in: draft)
+
+        let editor = try XCTUnwrap(draft.beginEdit(.autoManaged, confirmed: .bool(true)))
+        XCTAssertEqual(editor.value, .bool(false))
+        draft.stage(.bool(true), from: editor, confirmed: .bool(true))
+        XCTAssertNil(draft.edits[.autoManaged])
+        XCTAssertEqual(draft.startSaving(), [.connections: .init(baseline: .integer(10), desired: .integer(20))])
+    }
+
+    func testFirstLastRecoveryRequiresMetadataEvenWhenServerValueMatches() throws {
+        let draft = try makeDraft()
+        try stage(.prioritizeFirstLast, baseline: .bool(false), desired: .bool(true), in: draft)
+        try stage(.connections, baseline: .integer(10), desired: .integer(20), in: draft)
+        XCTAssertNotNil(draft.startSaving())
+
+        let values: [String: TorrentJSON] = ["prioritize_first_last_pieces": .bool(true),
+                                             "max_connections": .integer(10)]
+        draft.finish(.invalidPreflight(values, reason: "Missing metadata"))
+        XCTAssertEqual(draft.edits[.prioritizeFirstLast]?.desired, .bool(true))
+        XCTAssertTrue(draft.requiresRefresh)
+        XCTAssertFalse(draft.canSave)
+        XCTAssertNil(draft.capabilityMessage)
+
+        XCTAssertTrue(draft.startRefreshing())
+        draft.reconcileRefresh(values.merging(["num_pieces": .integer(0)]) { _, new in new })
+        XCTAssertEqual(draft.edits[.prioritizeFirstLast]?.desired, .bool(true))
+        XCTAssertTrue(draft.requiresRefresh)
+
+        XCTAssertTrue(draft.startRefreshing())
+        draft.reconcileRefresh(values.merging(["num_pieces": .integer(8)]) { _, new in new })
+        XCTAssertNil(draft.edits[.prioritizeFirstLast])
+        XCTAssertFalse(draft.requiresRefresh)
+        XCTAssertTrue(draft.canSave)
+    }
+
+    func testMixedConflictClearsSwitchAlreadySetAndBlocksLimitUntilReviewed() throws {
+        let draft = try makeDraft()
+        try stage(.sequentialDownload, baseline: .bool(true), desired: .bool(false), in: draft)
+        try stage(.connections, baseline: .integer(10), desired: .integer(20), in: draft)
+        XCTAssertNotNil(draft.startSaving())
+
+        draft.finish(.conflict(["sequential_download": .bool(false), "max_connections": .integer(30)]))
+        XCTAssertNil(draft.edits[.sequentialDownload])
+        XCTAssertEqual(draft.conflicts, [.connections: .integer(30)])
+        XCTAssertEqual(draft.feedback, "Deluge changed one or more options. Review the changes before saving.")
+        XCTAssertFalse(draft.canSave)
+        draft.keepEdit(.connections)
+        XCTAssertTrue(draft.canSave)
+    }
+
     func testStagingRetainsOpeningBaselineAndClearsWhenReturningToConfirmedValue() throws {
         let draft = try makeDraft()
         let first = try XCTUnwrap(draft.beginEdit(.connections, confirmed: .integer(10)))
@@ -57,7 +110,7 @@ final class TorrentOptionDraftTests: XCTestCase {
         XCTAssertNil(draft.edits[.connections])
         XCTAssertEqual(draft.edits.count, 2)
         XCTAssertTrue(draft.requiresRefresh)
-        XCTAssertTrue(draft.feedback?.contains("Fixture rejection") == true)
+        XCTAssertEqual(draft.feedback, "Deluge rejected the request: Fixture rejection Refresh to verify the remaining options.")
 
         XCTAssertTrue(draft.startRefreshing())
         draft.refreshFailed()

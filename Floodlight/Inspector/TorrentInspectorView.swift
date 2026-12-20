@@ -136,8 +136,7 @@ struct TorrentInspectorView: View {
         }
         .sheet(item: $optionEditor) { editor in
             TorrentOptionEditor(editor: editor, locale: locale) { desired in
-                guard !model.isRemoved, transfers.matchesCurrentScope(scope), readsActive else { return }
-                draft.stage(desired, from: editor, confirmed: model.confirmedValue(for: editor.option))
+                stageOption(desired, from: editor)
             }
         }
         .sheet(isPresented: $showsOriginalName) {
@@ -217,6 +216,12 @@ struct TorrentInspectorView: View {
         }
     }
 
+    private func stageOption(_ desired: TorrentJSON, from editor: TorrentOptionDraft.Editor) {
+        guard !model.isRemoved, transfers.matchesCurrentScope(scope), readsActive,
+              model.optionDependencySatisfied(editor.option) else { return }
+        draft.stage(desired, from: editor, confirmed: model.confirmedValue(for: editor.option))
+    }
+
     private func refreshOverview() {
         if draft.requiresRefresh {
             model.refreshOptions()
@@ -275,7 +280,7 @@ struct TorrentInspectorView: View {
             if draft.requiresRefresh {
                 Text(draft.mayHaveApplied
                      ? "Deluge may already have applied changes. Refresh to check."
-                     : "Refresh to check the unavailable limits.")
+                     : "Refresh to check the unavailable options.")
                     .font(.footnote)
                     .foregroundStyle(palette.secondaryText)
             }
@@ -578,7 +583,7 @@ struct TorrentInspectorView: View {
             TorrentInspectorSectionView(
                 model: model, presentation: presentation, section: section,
                 draft: draft, canEditOptions: readsActive && !draft.isRefreshing,
-                editOption: { optionEditor = $0 }
+                editOption: { optionEditor = $0 }, stageOption: stageOption
             )
             .disabled(draft.isSaving)
         } else {

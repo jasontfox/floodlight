@@ -650,6 +650,82 @@ final class DelugeClientTests: XCTestCase {
         script.assertFinished()
     }
 
+    func testOptionsSendsMixedPatchWithNativeBooleanAndReadsMetadata() async throws {
+        let keys = ["hash", "auto_managed", "max_connections", "prioritize_first_last_pieces",
+                    "sequential_download", "num_pieces"]
+        let (client, script) = try mock(connected + [
+            emptyQueue,
+            .init("core.get_torrent_status", params: ["selected", keys], result: [
+                "hash": "selected", "auto_managed": true, "max_connections": 10,
+                "prioritize_first_last_pieces": false, "sequential_download": false, "num_pieces": 8
+            ]),
+            optionWrite(["auto_managed": false, "max_connections": 20, "prioritize_first_last_pieces": true,
+                         "sequential_download": true]),
+            .init("core.get_torrent_status", params: ["selected", keys], result: [
+                "hash": "selected", "auto_managed": false, "max_connections": 20,
+                "prioritize_first_last_pieces": true, "sequential_download": true, "num_pieces": 8
+            ])
+        ])
+        _ = try await client.connect(password: "test-password")
+        let result = try await client.submitOptions([
+            .autoManaged: .init(baseline: .bool(true), desired: .bool(false)),
+            .connections: .init(baseline: .integer(10), desired: .integer(20)),
+            .prioritizeFirstLast: .init(baseline: .bool(false), desired: .bool(true)),
+            .sequentialDownload: .init(baseline: .bool(false), desired: .bool(true))
+        ], id: "selected")
+        XCTAssertEqual(result, .verified(["auto_managed": .bool(false),
+                                          "max_connections": .integer(20), "prioritize_first_last_pieces": .bool(true),
+                                          "sequential_download": .bool(true), "num_pieces": .integer(8)], rejection: nil))
+        script.assertFinished()
+    }
+
+    func testOptionsBlocksMixedPatchWhenFirstLastMetadataIsUnavailable() async throws {
+        let keys = ["hash", "max_connections", "prioritize_first_last_pieces", "num_pieces"]
+        let counts: [Any?] = [nil, 0, "8", true, 2.5]
+        for count in counts {
+            var status: [String: Any] = ["hash": "selected", "max_connections": 10,
+                                         "prioritize_first_last_pieces": false]
+            status["num_pieces"] = count
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.get_torrent_status", params: ["selected", keys], result: status)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions([
+                .connections: .init(baseline: .integer(10), desired: .integer(20)),
+                .prioritizeFirstLast: .init(baseline: .bool(false), desired: .bool(true))
+            ], id: "selected")
+            guard case let .invalidPreflight(raw, reason) = result else {
+                return XCTFail("Expected unavailable metadata")
+            }
+            XCTAssertEqual(raw["prioritize_first_last_pieces"], .bool(false))
+            XCTAssertEqual(reason, "Refresh after Deluge has received the torrent metadata.")
+            script.assertFinished()
+        }
+    }
+
+    func testOptionsRejectsMalformedOrAliasOnlyBooleanWithoutRequestingMetadata() async throws {
+        let keys = ["hash", "auto_managed", "max_connections"]
+        let malformed: [Any?] = [nil, 0, 1, "false", NSNull()]
+        for value in malformed {
+            var status: [String: Any] = ["hash": "selected", "is_auto_managed": true, "max_connections": 10]
+            status["auto_managed"] = value
+            let (client, script) = try mock(connected + [
+                emptyQueue, .init("core.get_torrent_status", params: ["selected", keys], result: status)
+            ])
+            _ = try await client.connect(password: "test-password")
+            let result = try await client.submitOptions([
+                .autoManaged: .init(baseline: .bool(true), desired: .bool(false)),
+                .connections: .init(baseline: .integer(10), desired: .integer(20))
+            ], id: "selected")
+            guard case let .invalidPreflight(raw, reason) = result else {
+                return XCTFail("Expected invalid canonical Boolean")
+            }
+            XCTAssertNil(raw["is_auto_managed"])
+            XCTAssertTrue(reason.contains("Auto-managed"))
+            script.assertFinished()
+        }
+    }
+
     func testOptionsPreflightConflictIncludesExternallyMatchedValueAndSendsNothing() async throws {
         let (client, script) = try mock(connected + [
             emptyQueue, optionRead(["hash": "selected", "max_download_speed": -1, "max_upload_slots": -1])
@@ -985,6 +1061,15 @@ private final class RPCScript: Sendable {
                 if step.method == "core.remove_torrent" {
                     let wireFlag = try XCTUnwrap((payload["params"] as? [Any])?.last as? NSNumber)
                     XCTAssertEqual(CFGetTypeID(wireFlag), CFBooleanGetTypeID())
+                }
+                if step.method == "core.set_torrent_options" {
+                    let expected = try XCTUnwrap(params.last as? [String: Any])
+                    let wire = try XCTUnwrap((payload["params"] as? [Any])?.last as? [String: Any])
+                    for (key, value) in expected {
+                        guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { continue }
+                        let wireFlag = try XCTUnwrap(wire[key] as? NSNumber)
+                        XCTAssertEqual(CFGetTypeID(wireFlag), CFBooleanGetTypeID(), key)
+                    }
                 }
             }
             beforeReply?(step.method)

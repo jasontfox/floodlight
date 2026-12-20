@@ -124,7 +124,7 @@ struct AppShell: View {
             }
         }
         .tint(palette.accent)
-        .alert("Discard unsaved limit changes?", isPresented: Binding(
+        .alert("Discard unsaved option changes?", isPresented: Binding(
             get: { pendingDeparture != nil },
             set: { if !$0 { pendingDeparture = nil } }
         ), presenting: pendingDeparture) { departure in
@@ -135,7 +135,7 @@ struct AppShell: View {
                 completeDeparture(departure)
             }
         } message: { _ in
-            Text("Your staged limit changes will be discarded.")
+            Text("Your staged option changes will be discarded.")
         }
         .onChange(of: transfers.removalObservation) { _, observation in
             guard let observation, let selection = selectedTorrent,
