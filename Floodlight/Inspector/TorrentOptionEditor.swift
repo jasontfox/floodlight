@@ -33,6 +33,15 @@ struct TorrentOptionEditor: View {
     let stage: (TorrentJSON) -> Void
 
     private var option: TorrentOption { editor.option }
+    private var compactTitle: String {
+        switch option {
+        case .downloadSpeed: String(localized: "Download limit")
+        case .uploadSpeed: String(localized: "Upload limit")
+        case .connections: String(localized: "Connections")
+        case .uploadSlots: String(localized: "Upload slots")
+        }
+    }
+
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
     private var parsed: TorrentJSON? {
         unlimited ? .integer(editor.value == .integer(0) ? 0 : -1) : option.parse(text, locale: locale)
@@ -51,7 +60,15 @@ struct TorrentOptionEditor: View {
             Group {
                 if typeSize.isAccessibilitySize {
                     Form {
-                        Section { modePicker.pickerStyle(.inline) }
+                        Section {
+                            modePicker.pickerStyle(.inline)
+                        } header: {
+                            Text(option.title)
+                                .font(.headline)
+                                .textCase(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         if !unlimited {
                             Section {
                                 customInput
@@ -78,7 +95,7 @@ struct TorrentOptionEditor: View {
                     .background(palette.background)
                 }
             }
-            .navigationTitle(option.title)
+            .navigationTitle(typeSize.isAccessibilitySize ? "" : compactTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
