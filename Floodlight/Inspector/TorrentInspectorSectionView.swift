@@ -269,8 +269,7 @@ struct TorrentInspectorSectionView: View {
         return VStack(alignment: .leading, spacing: 4) {
             if canEditOptions, dependencySatisfied, let editor {
                 if option.isSwitch {
-                    optionSwitch(editor, staged: staged != nil)
-                        .accessibilityIdentifier(fieldID)
+                    optionSwitch(editor, staged: staged != nil, id: fieldID)
                 } else {
                     Button {
                         editOption(editor)
@@ -298,7 +297,7 @@ struct TorrentInspectorSectionView: View {
         }
     }
 
-    private func optionSwitch(_ editor: TorrentOptionDraft.Editor, staged: Bool) -> some View {
+    private func optionSwitch(_ editor: TorrentOptionDraft.Editor, staged: Bool, id: String) -> some View {
         let title = Text(editor.option.title)
         let binding = Binding(
             get: { editor.value.inspectorBool == true },
@@ -307,31 +306,41 @@ struct TorrentInspectorSectionView: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            VStack(alignment: .leading, spacing: 3) {
-                title
-                    .font(.subheadline)
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                if staged {
-                    Text("Unsaved")
-                        .font(.footnote)
-                        .foregroundStyle(palette.accent)
+        return Button {
+            binding.wrappedValue.toggle()
+        } label: {
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    title
+                        .font(.subheadline)
+                        .foregroundStyle(palette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if staged {
+                        Text("Unsaved")
+                            .font(.footnote)
+                            .foregroundStyle(palette.accent)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
+                Toggle(isOn: .constant(binding.wrappedValue)) { title }
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
             Toggle(isOn: binding) { title }
                 .toggleStyle(.switch)
-                .labelsHidden()
-                .tint(palette.accent)
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel(title)
                 .accessibilityHint(staged ? Text("Unsaved") : Text(""))
+                .accessibilityIdentifier(id)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
     }
 
     private func optionNote(_ message: LocalizedStringKey) -> some View {
