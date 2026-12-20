@@ -64,7 +64,7 @@ struct TorrentOptionEditor: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            modePicker.pickerStyle(.segmented)
+                            modeButtons
                             if !unlimited {
                                 customInput
                                     .padding(.horizontal, 12)
@@ -82,14 +82,24 @@ struct TorrentOptionEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .accessibilityIdentifier("inspector-option-cancel")
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("Cancel")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("inspector-option-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                    Button {
                         guard let parsed else { return }
                         stage(parsed)
                         dismiss()
+                    } label: {
+                        Text("Done")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(parsed == nil)
                     .accessibilityIdentifier("inspector-option-done")
@@ -105,6 +115,34 @@ struct TorrentOptionEditor: View {
             Text("Custom").tag(false)
         }
         .accessibilityIdentifier("inspector-option-mode")
+    }
+
+    private var modeButtons: some View {
+        HStack(spacing: 2) {
+            modeButton("Unlimited", selectsUnlimited: true)
+            modeButton("Custom", selectsUnlimited: false)
+        }
+        .padding(4)
+        .background(palette.selectedControl, in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Limit type")
+    }
+
+    private func modeButton(_ title: LocalizedStringKey, selectsUnlimited: Bool) -> some View {
+        let selected = unlimited == selectsUnlimited
+        return Button {
+            unlimited = selectsUnlimited
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(palette.primaryText)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(selected ? palette.surface : .clear, in: .rect(cornerRadius: 8))
+                .contentShape(.rect(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(selectsUnlimited ? "inspector-option-unlimited" : "inspector-option-custom")
     }
 
     private var customInput: some View {
