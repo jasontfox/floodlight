@@ -1,6 +1,6 @@
 # Feature Delivery Performance
 
-**Increment 1 shipped in 0.17.1.** The [startup trials](../features/simulator-startup/results.md) for increment 2 retained Xcode-managed startup. Verify [0.17.2 delivery](https://github.com/jasontfox/floodlight/releases/tag/v0.17.2) before increment 3. Exclude CI rollouts from the app comparison.
+**Rollout and evaluation.** [Timeline reporting](../features/delivery-timeline/operations.md) shipped in [0.17.1](https://github.com/jasontfox/floodlight/releases/tag/v0.17.1). [Six paired trials](../features/simulator-startup/results.md) led us to keep Xcode-managed startup in [0.17.2](https://github.com/jasontfox/floodlight/releases/tag/v0.17.2). [Recovery operations](../features/simulator-recovery/operations.md) cover the [0.17.3 rollout](https://github.com/jasontfox/floodlight/releases/tag/v0.17.3) and the subsequent six-release sample. Exclude these CI changes from the app comparison.
 
 Reduce mean time from opening a feature PR to verified internal TestFlight availability from **31m 12s to under 24 minutes**. That saves more than seven minutes per release, about 23%. Reassess a 20-minute target after measuring the first three increments.
 
@@ -54,7 +54,9 @@ The [timeline tests](../../.github/tests/test_delivery_timeline.py) reconstruct 
 - Cancel obsolete PR work only after confirming a newer candidate exists for the same open PR. Ensure the newest revision still runs and only its verified evidence can satisfy the protected status. Keep trusted release dispatches serialized and outside PR cancellation and retry logic.
 - Verify races involving simultaneous pushes, a moving base, late status publication, duplicate retry events and a closed PR. Exercise these with fixtures before enabling automation. Disable retries and cancellation independently if either misclassifies a run.
 
-- [ ] Prove one bounded retry for a startup failure, zero retries for a failing assertion, no stale success and no repeated signing or upload. Report recovered delay and avoided runner minutes separately. A cancelled job can reduce cost without changing delivery time.
+- [x] Prove one bounded retry for a startup failure, zero retries for a failing assertion, no stale success and no repeated signing or upload. Report recovered delay and avoided runner minutes separately. A cancelled job can reduce cost without changing delivery time.
+
+[Offline integration tests](../../.github/tests/test_simulator_recovery_integration.py) replay the PR 76 crash and PR 78 launch timeout, verify separate attempts and successful evidence selection, and check stale events and release isolation. Real recovered delay and avoided Mac minutes are unmeasured until eligible events occur. Use the two-minute historical retry gap only as context.
 
 ## Safeguards and final evaluation
 

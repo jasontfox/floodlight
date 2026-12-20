@@ -23,7 +23,7 @@ def has_runtime(simulators):
     )
 
 
-def main():
+def main(*, fresh=False):
     simulators = {}
     try:
         simulators = inventory()
@@ -42,7 +42,7 @@ def main():
 
         devices = simulators["devices"].get(RUNTIME_ID, [])
         for device in devices:
-            if device.get("deviceTypeIdentifier") == DEVICE_TYPE and device["isAvailable"]:
+            if not fresh and device.get("deviceTypeIdentifier") == DEVICE_TYPE and device["isAvailable"]:
                 return device["udid"]
 
         print(f"Creating an {DEVICE_NAME} simulator for iOS {IOS_VERSION}", file=sys.stderr)
@@ -63,4 +63,4 @@ def main():
 
 
 if __name__ == "__main__":
-    print(main())
+    print(main(fresh=sys.argv[1:] == ["--fresh"]))
