@@ -113,15 +113,23 @@ class SimulatorTimingTests(unittest.TestCase):
         body = workflow.read_text().split("          set -o pipefail\n", 1)[1]
         command = body.split("      # A recording error", 1)[0]
         for xcode_status, observer_status in ((0, 0), (65, 0), (0, 1), (65, 1)):
-            result = subprocess.run(
-                ["bash", "-ec", f"""set -o pipefail
-                xcodebuild() {{ printf '%s\n' 'xcodebuild output'; return {xcode_status}; }}
-                python3() {{
-                    if [[ $3 == install ]]; then return 1; fi
-                    if [[ {observer_status} == 0 ]]; then cat; else return 1; fi
-                }}
-                {command}"""],
-                capture_output=True,
-            )
-            self.assertEqual(result.returncode, xcode_status, result.stderr)
-            self.assertEqual(result.stdout, b"xcodebuild output\n")
+            with tempfile.TemporaryDirectory() as temp:
+                result = subprocess.run(
+                    ["bash", "-ec", f"""set -o pipefail
+                    RUNNER_TEMP="$1"
+                    GITHUB_OUTPUT="$1/output"
+                    GITHUB_STEP_SUMMARY="$1/summary"
+                    xcodebuild() {{ printf '%s\n' 'xcodebuild output'; return {xcode_status}; }}
+                    python3() {{
+                        if [[ $3 == install ]]; then return 1; fi
+                        if [[ {observer_status} == 0 ]]; then cat; else return 1; fi
+                    }}
+                    {command}""", "test", temp],
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, xcode_status, result.stderr)
+                self.assertIn(b"xcodebuild output\n", result.stdout)
+                self.assertEqual(
+                    (Path(temp) / "floodlight-simulator.xcresult.log").read_bytes(),
+                    b"xcodebuild output\n",
+                )

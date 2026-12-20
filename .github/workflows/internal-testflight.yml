@@ -111,6 +111,10 @@ jobs:
 
   test:
     name: iOS simulator tests
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     needs: evidence
     if: needs.evidence.outputs.decision == 'fresh'
     runs-on: "xcode-27"
@@ -128,7 +132,11 @@ jobs:
         env:
           TESTFLIGHT_XCODE_BUILD: "27B52"
           TESTFLIGHT_IOS_SDK: "27.2"
+          SIMULATOR_RETRY_DISABLED: ${{ vars.SIMULATOR_RETRY_DISABLED }}
+          SIMULATOR_RETRY_TOKEN: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && vars.SIMULATOR_RETRY_DISABLED != 'true' && github.token || '' }}
         run: |
+          retry_token="${SIMULATOR_RETRY_TOKEN:-}"
+          unset SIMULATOR_RETRY_TOKEN
           checkout_tree="$(git rev-parse 'HEAD^{tree}')"
           printf 'checkout_tree=%s\n' "$checkout_tree" >> "$GITHUB_OUTPUT"
           xcode_version="$(xcodebuild -version)"
@@ -146,18 +154,51 @@ jobs:
           python3 -B .github/scripts/simulator-timing.py selection-start || true
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
           python3 -B .github/scripts/simulator-timing.py selection-finish || true
-          printf 'simulator_id=%s\n' "$simulator_id" >> "$GITHUB_OUTPUT"
-          # The simulator app needs a code signature to use Keychain.
-          # Forward the original output if the timing observer exits early.
           set -o pipefail
-          test_status=0
-          result_bundle="$RUNNER_TEMP/floodlight-simulator.xcresult"
-          xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
-            -destination "platform=iOS Simulator,id=$simulator_id" \
-            -resultBundlePath "$result_bundle" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
-            { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || test_status=${PIPESTATUS[0]}
-          python3 -B .github/scripts/simulator-timing.py install "$result_bundle" || true
+          run_simulator_tests() {
+            local invocation="$1" log="$RUNNER_TEMP/$result_name.log"
+            local result_bundle="$RUNNER_TEMP/$result_name" started finished
+            local statuses=(0 0 0)
+            started="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            printf 'Simulator invocation %s start at %s (run %s attempt %s, result %s)\n' \
+              "$invocation" "$started" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$result_name"
+            # The simulator app needs a code signature to use Keychain.
+            # Capture the original lines before the observer adds timing markers.
+            xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
+              -destination "platform=iOS Simulator,id=$simulator_id" \
+              -resultBundlePath "$result_bundle" \
+              -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
+              tee "$log" |
+              { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || statuses=("${PIPESTATUS[@]}")
+            test_status="${statuses[0]}"
+            capture_status="${statuses[1]}"
+            finished="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            printf 'Simulator invocation %s finish at %s (run %s attempt %s, result %s, exit %s)\n' \
+              "$invocation" "$finished" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$result_name" "$test_status"
+            printf 'Simulator invocation %s for run %s attempt %s used `%s` and exited %s. See invocation %s start and finish in the job log (%s to %s).\n\n' \
+              "$invocation" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$result_name" "$test_status" \
+              "$invocation" "$started" "$finished" >> "$GITHUB_STEP_SUMMARY" || true
+            python3 -B .github/scripts/simulator-timing.py install "$result_bundle" || true
+          }
+
+          result_name="floodlight-simulator.xcresult"
+          run_simulator_tests 1
+          if [[ "$test_status" == 65 && "$capture_status" == 0 && -n "$retry_token" && -d "$RUNNER_TEMP/$result_name" ]] &&
+            GH_TOKEN="$retry_token" python3 -B .github/scripts/simulator-retry.py \
+              "$RUNNER_TEMP/$result_name.log" "$test_status" "$RUNNER_TEMP/$result_name" \
+              "$(git rev-parse HEAD)" "$checkout_tree"; then
+            python3 -B .github/scripts/simulator-timing.py selection-start || true
+            if fresh_id="$(python3 .github/scripts/testflight-simulator.py --fresh)" &&
+              [[ -n "$fresh_id" && "$fresh_id" != "$simulator_id" ]]; then
+              python3 -B .github/scripts/simulator-timing.py selection-finish || true
+              simulator_id="$fresh_id"
+              result_name="floodlight-simulator-retry.xcresult"
+              run_simulator_tests 2
+            fi
+          fi
+          if [[ "$test_status" == 0 ]]; then
+            printf 'simulator_id=%s\nresult_name=%s\n' "$simulator_id" "$result_name" >> "$GITHUB_OUTPUT"
+          fi
           exit "$test_status"
       # A recording error keeps this run from supplying proof for future runs.
       - name: Record simulator evidence
@@ -165,9 +206,10 @@ jobs:
         continue-on-error: true
         env:
           SIMULATOR_ID: ${{ steps.simulator.outputs.simulator_id }}
+          SIMULATOR_RESULT_NAME: ${{ steps.simulator.outputs.result_name }}
         run: |
           python3 .github/scripts/simulator_evidence.py record --kind hosted --suite full \
-            --result "$RUNNER_TEMP/floodlight-simulator.xcresult" --simulator-id "$SIMULATOR_ID" \
+            --result "$RUNNER_TEMP/$SIMULATOR_RESULT_NAME" --simulator-id "$SIMULATOR_ID" \
             --output "$RUNNER_TEMP/simulator-evidence.json"
       - name: Upload simulator evidence
         id: upload
