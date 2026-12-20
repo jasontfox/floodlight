@@ -1,15 +1,15 @@
 # Torrent Detail Options
 
-**Visual treatment approved. Increment 4 is in progress.**
+**Complete. All four increments reached internal TestFlight.**
 
-## Planned increments
+## Delivered increments
 
-Each increment builds on the previous one. Once execution is requested, complete the review, testing, and delivery steps below for each increment before starting the next.
+The final [0.16.0 release](https://github.com/jasontfox/floodlight/releases/tag/v0.16.0) includes all four increments. The [hosted simulator run](https://github.com/jasontfox/floodlight/actions/runs/50566090123) and the Mac simulator both passed 165 tests. Six additional simulator scenarios covered the seeding controls, cancellation, conflicts, recovery and disappearance. On isolated Deluge 2.2.0, automatic removal preserved the downloaded bytes and left the neighboring torrent unchanged. Physical iPhone validation has not yet been reported.
 
 1. [x] **Reorganize Torrent Details.** Use **Overview · Files · Peers · Options · More** in both the [tab bar and expanded layout](../../Floodlight/Inspector/TorrentInspectorView.swift). Move Trackers into [More](../../Floodlight/Inspector/TorrentInspectorSectionView.swift). Group all existing Options values into the five approved cards, initially read-only. Verify every value remains accessible and Trackers still loads and refreshes on expansion. Delivered in 0.13.0 (1051), with [internal TestFlight availability verified](https://github.com/jasontfox/floodlight/actions/runs/50556099195/job/155997120249) (`IN_BETA_TESTING`).
 2. [x] **[Edit speed and connection limits](../features/torrent-limits/design.md).** Introduce the shared draft, numeric sheet, and save bar. Verify Unlimited and Custom round-trip for each supported limit, invalid input stays local, and Discard leaves Deluge unchanged. Test conflicts and interrupted saves before reusing the draft for switches. Delivered in [0.14.0 (1056)](https://github.com/jasontfox/floodlight/actions/runs/50560548679), verified in internal TestFlight.
 3. [x] **[Edit download behavior and queue settings](../features/torrent-download-behavior/design.md).** Add the two download switches and Auto-managed to the same draft. Verify a mixed switch and limit edit survives tab changes, saves only the changed fields, and never affects another torrent. Delivered in [0.15.0 (1060)](https://github.com/jasontfox/floodlight/actions/runs/50564542714), verified in internal TestFlight.
-4. [ ] **[Edit seeding behavior](../features/torrent-seeding/design.md).** Add the ratio controls and Super seeding. Keep Seed mode informational. Verify the threshold and action depend on Stop at ratio, enabling automatic removal requires confirmation, and cancelling preserves the prior draft. Test removal and readback on disposable torrents.
+4. [x] **[Edit seeding behavior](../features/torrent-seeding/design.md).** Add the ratio controls and Super seeding. Keep Seed mode informational. Verify the threshold and action depend on Stop at ratio, enabling automatic removal requires confirmation, and cancelling preserves the prior draft. Test removal and readback on disposable torrents. Delivered in [0.16.0 (1063)](https://github.com/jasontfox/floodlight/actions/runs/50567580222/job/156033520043). Apple confirmed the saved What to Test notes, internal group association and `IN_BETA_TESTING` state.
 
 ## Approved design
 
