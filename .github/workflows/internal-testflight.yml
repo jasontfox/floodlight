@@ -150,11 +150,15 @@ jobs:
           # The simulator app needs a code signature to use Keychain.
           # Forward the original output if the timing observer exits early.
           set -o pipefail
+          test_status=0
+          result_bundle="$RUNNER_TEMP/floodlight-simulator.xcresult"
           xcodebuild test "$TESTFLIGHT_XCODE_FLAG" "$TESTFLIGHT_XCODE_CONTAINER" -scheme "$TESTFLIGHT_SCHEME" \
             -destination "platform=iOS Simulator,id=$simulator_id" \
-            -resultBundlePath "$RUNNER_TEMP/floodlight-simulator.xcresult" \
+            -resultBundlePath "$result_bundle" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 |
-            { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || exit "${PIPESTATUS[0]}"
+            { python3 -B .github/scripts/simulator-timing.py observe "$simulator_id" || cat; } || test_status=${PIPESTATUS[0]}
+          python3 -B .github/scripts/simulator-timing.py install "$result_bundle" || true
+          exit "$test_status"
       # A recording error keeps this run from supplying proof for future runs.
       - name: Record simulator evidence
         id: evidence

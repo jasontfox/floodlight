@@ -72,7 +72,8 @@ local_check = record({"check": positive}, result=result, **interval)
 hosted_job = record({"job": positive}, queued=timestamp, **interval)
 events = record(**dict.fromkeys((
     "simulator_selection_started", "simulator_selection_finished", "build_started",
-    "build_finished", "simulator_ready", "runner_started", "ui_tests_started",
+    "build_finished", "simulator_boot_started", "simulator_ready", "install_started",
+    "install_finished", "runner_started", "ui_tests_started",
     "ui_tests_finished", "unit_tests_started", "unit_tests_finished", "evidence_started", "evidence_finished", "protected_green",
     "dry_run_started", "dry_run_finished", "signing_started", "signing_finished",
     "archive_started", "archive_finished", "upload_started", "upload_finished",
