@@ -5,11 +5,29 @@ enum TorrentOption: String, Sendable {
     case uploadSpeed = "max_upload_speed"
     case connections = "max_connections"
     case uploadSlots = "max_upload_slots"
+    case sequentialDownload = "sequential_download"
+    case prioritizeFirstLast = "prioritize_first_last_pieces"
+    case autoManaged = "auto_managed"
+
+    static let pieceCountKey = "num_pieces"
 
     private static let speedRange: ClosedRange<Float> = 0.0009765625...2097151.875
     private var countRange: ClosedRange<Int64> { (self == .connections ? 2 : 1)...16777214 }
 
     var isSpeed: Bool { self == .downloadSpeed || self == .uploadSpeed }
+
+    var isSwitch: Bool {
+        switch self {
+        case .sequentialDownload, .prioritizeFirstLast, .autoManaged: true
+        case .downloadSpeed, .uploadSpeed, .connections, .uploadSlots: false
+        }
+    }
+
+    func dependencySatisfied(in values: [String: TorrentJSON]) -> Bool {
+        guard self == .prioritizeFirstLast else { return true }
+        guard case .integer(let count)? = values[Self.pieceCountKey] else { return false }
+        return count > 0
+    }
 
     var title: String {
         switch self {
@@ -17,10 +35,14 @@ enum TorrentOption: String, Sendable {
         case .uploadSpeed: String(localized: "Upload speed limit")
         case .connections: String(localized: "Connection limit")
         case .uploadSlots: String(localized: "Upload slot limit")
+        case .sequentialDownload: String(localized: "Sequential download")
+        case .prioritizeFirstLast: String(localized: "Prioritize first and last pieces")
+        case .autoManaged: String(localized: "Auto-managed")
         }
     }
 
     var rangeHint: String {
+        guard !isSwitch else { return "" }
         let locale = Locale.current
         if isSpeed {
             let minimum = display(.number(Double(Self.speedRange.lowerBound)), locale: locale)
@@ -33,6 +55,10 @@ enum TorrentOption: String, Sendable {
     }
 
     func value(from reported: TorrentJSON) -> TorrentJSON? {
+        if isSwitch {
+            guard case .bool = reported else { return nil }
+            return reported
+        }
         if isSpeed {
             let number: Double
             switch reported {
@@ -51,6 +77,7 @@ enum TorrentOption: String, Sendable {
     }
 
     func parse(_ text: String, locale: Locale) -> TorrentJSON? {
+        guard !isSwitch else { return nil }
         let separator = locale.decimalSeparator ?? "."
         let parts = isSpeed ? text.components(separatedBy: separator) : [text]
         guard parts.count <= 2 else { return nil }
@@ -77,6 +104,10 @@ enum TorrentOption: String, Sendable {
     }
 
     func display(_ value: TorrentJSON, locale: Locale) -> String {
+        if isSwitch {
+            guard case .bool(let enabled) = value else { return "" }
+            return enabled ? String(localized: "On") : String(localized: "Off")
+        }
         let number: NSNumber
         switch value {
         case .integer(let value): number = NSNumber(value: value)

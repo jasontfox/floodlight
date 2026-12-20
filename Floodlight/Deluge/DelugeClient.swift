@@ -259,7 +259,8 @@ actor DelugeClient {
         }
 
         let options = edits.keys.sorted { $0.rawValue < $1.rawValue }
-        let keys = options.map(\.rawValue)
+        let dependencyKeys = edits[.prioritizeFirstLast] == nil ? [] : [TorrentOption.pieceCountKey]
+        let keys = options.map(\.rawValue) + dependencyKeys
         let status: [String: TorrentJSON]
         do {
             guard let current = try await scopedTorrentStatus(id: id, keys: keys, checkScope: checkScope) else {
@@ -271,7 +272,10 @@ actor DelugeClient {
             try Task.checkCancellation()
             if error is CancellationError { throw CancellationError() }
             invalidateCommandSession(for: error)
-            return .unsent("Floodlight could not read the torrent’s current limits.")
+            return .unsent("Floodlight could not read the torrent’s current options.")
+        }
+        if edits[.prioritizeFirstLast] != nil, !TorrentOption.prioritizeFirstLast.dependencySatisfied(in: status) {
+            return .invalidPreflight(status, reason: "Refresh after Deluge has received the torrent metadata.")
         }
 
         var changes: [String: Any] = [:]
@@ -289,6 +293,7 @@ actor DelugeClient {
             switch desired {
             case .integer(let value): changes[key] = value
             case .number(let value): changes[key] = value
+            case .bool(let value): changes[key] = value
             default: break
             }
         }
@@ -297,7 +302,7 @@ actor DelugeClient {
 
         let dispatch = try await dispatchCommand(
             "core.set_torrent_options", params: [[id], changes], result: .null,
-            preparationFailure: "Floodlight could not prepare the limit changes.", checkScope: checkScope
+            preparationFailure: "Floodlight could not prepare the option changes.", checkScope: checkScope
         )
         try await checkScope()
         let rejection: String?
@@ -308,18 +313,18 @@ actor DelugeClient {
             authenticated = false
             return .verified([:], rejection: "The Deluge Web session expired.")
         case .reply(.error(2, _)):
-            return .unavailable("Editing torrent limits is unavailable on the Deluge Web server.")
+            return .unavailable("Editing torrent options is unavailable on the Deluge Web server.")
         case .reply(.error(_, _)):
-            rejection = "Deluge rejected the limit changes."
+            rejection = "Deluge rejected the option changes."
         case .reply(.success(true)):
             rejection = nil
         default:
-            return .uncertain("Floodlight could not confirm Deluge’s response to the limit changes.")
+            return .uncertain("Floodlight could not confirm Deluge’s response to the option changes.")
         }
 
         do {
             guard let readback = try await scopedTorrentStatus(
-                id: id, keys: changes.keys.sorted(), checkScope: checkScope
+                id: id, keys: changes.keys.sorted() + dependencyKeys, checkScope: checkScope
             ) else { return .removed }
             return .verified(readback, rejection: rejection)
         } catch {
