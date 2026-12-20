@@ -6,6 +6,38 @@ final class TorrentOptionTests: XCTestCase {
     private let english = Locale(identifier: "en_US")
     private let french = Locale(identifier: "fr_FR")
 
+    func testSwitchesRequireCanonicalBooleansAndDisplayOnOff() {
+        let keys: [TorrentOption: String] = [
+            .sequentialDownload: "sequential_download",
+            .prioritizeFirstLast: "prioritize_first_last_pieces",
+            .autoManaged: "auto_managed"
+        ]
+        for (option, key) in keys {
+            XCTAssertEqual(option.rawValue, key)
+            XCTAssertTrue(option.isSwitch)
+            XCTAssertEqual(option.value(from: .bool(true)), .bool(true))
+            XCTAssertEqual(option.value(from: .bool(false)), .bool(false))
+            XCTAssertEqual(option.display(.bool(true), locale: english), "On")
+            XCTAssertEqual(option.display(.bool(false), locale: english), "Off")
+            for value: TorrentJSON in [.integer(0), .integer(1), .number(1), .string("true"), .null] {
+                XCTAssertNil(option.value(from: value))
+            }
+        }
+        XCTAssertFalse(TorrentOption.downloadSpeed.isSwitch)
+    }
+
+    func testOnlyFirstLastSwitchRequiresPositivePieceCount() {
+        for count: TorrentJSON in [.integer(0), .integer(-1), .number(0.5), .bool(true), .string("4"), .null] {
+            let values = ["num_pieces": count]
+            XCTAssertFalse(TorrentOption.prioritizeFirstLast.dependencySatisfied(in: values))
+            XCTAssertTrue(TorrentOption.sequentialDownload.dependencySatisfied(in: values))
+            XCTAssertTrue(TorrentOption.autoManaged.dependencySatisfied(in: values))
+            XCTAssertTrue(TorrentOption.downloadSpeed.dependencySatisfied(in: values))
+        }
+        XCTAssertFalse(TorrentOption.prioritizeFirstLast.dependencySatisfied(in: [:]))
+        XCTAssertTrue(TorrentOption.prioritizeFirstLast.dependencySatisfied(in: ["num_pieces": .integer(4)]))
+    }
+
     func testSpeedInputRoundTripsFloat32AndLocalizedBounds() {
         for option in [TorrentOption.downloadSpeed, .uploadSpeed] {
             let samples: [(String, Locale, Double)] = [
