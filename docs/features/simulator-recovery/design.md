@@ -8,7 +8,7 @@ Retry inside the original read-only PR simulator step. This preserves the owner 
 
 Recognize only the observed PR 76 UI test runner crash while preparing tests in XCTWaiter before the UI suite starts. Require the exact failure signature as the sole test failure and clean unit completion. Reject any other or mixed failure, including compile, assertion, app crash, PR 78 launch timeouts, policy and evidence failures. Preserve the failed result separately on the runner and link both invocations in the job log and summary with times and outcomes. Use a fresh disposable simulator of the pinned type/runtime for the second invocation. Require the unchanged full case inventory and record evidence only from a successful final invocation. No retry loops or raw artifacts.
 
-Use [job 156052474438](https://github.com/jasontfox/floodlight/actions/runs/50574070276/job/156052474438) as the positive fixture. Require exit 65 and this entire failure block after trimming indentation, varying only the decimal process ID. Exercise the fixture and single-line mutations before enabling recovery.
+Use [job 156052474438](https://github.com/jasontfox/floodlight/actions/runs/50574070276/job/156052474438) as the positive fixture. Require exit 65 and this entire failure block after trimming whitespace and blank lines, varying only the decimal process ID. The interleaved Xcode results header and its exact expected xcresult path may be removed as a pair before matching. Exercise the fixture and single-line mutations before enabling recovery.
 
 ```text
 Testing failed:
