@@ -1,0 +1,11 @@
+# Shorten the wait for simulator results
+
+For [increment 2](../../themes/feature-delivery-performance.md), compare Xcode-managed startup with requesting boot of the selected simulator while compiling. Keep the single serial signed test invocation, selected device, Xcode 27B52, SDK and runtime 27.2, xcode-27 runner, full inventory, evidence rules and protected release process. Do not warm or share state across jobs. A failed optional boot request must leave Xcode in charge.
+
+Run three pairs on the same feature commit before opening the PR. Use isolated fresh hosted jobs in a temporary read-only workflow, with one control and one early boot per pair. Neither trial arm supplies protected status or release evidence. Remove the experiment before opening the PR. Require cold initial state, successful full evidence and runner disposal for each valid pair. Retain failures and repeat invalid pairs. Compare mean queue-inclusive elapsed time to full proof, job runtime and billed minutes where available. Record any missing billing data separately from estimates. Record boot, compilation, installation, runner startup and test boundaries from observed events. Mark unavailable observations explicitly. A build marker is approximate. Do not assign unmeasured time to boot or installation.
+
+Keep early boot only if the mean time to all required checks improves, with no new failures, leakage or coverage loss. Look for two minutes, report the observed delta even when smaller, and retain the current path as fallback. Compare the later of local completion and hosted completion in each arm with the same local schedule. Report trial estimates separately from actual PR through protected green and TestFlight times.
+
+Pilot omitting duplicate local full runs on this CI-only change. Run unique timing and failure scenarios locally and verify boot observations on the owner Mac in an isolated simulator if feasible. Continue to require feature-specific, accessibility, fixture and diagnostic checks when applicable. Never substitute local work for hosted evidence. No reuse pilot without demonstrated app, fixture and Keychain isolation.
+
+Release the measured decision and instrumentation as 0.17.2 using protected main. Roll back by disabling early boot or reverting through a protected PR. Leave retry and cancellation for increment 3.

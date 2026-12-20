@@ -1,6 +1,6 @@
 # Feature Delivery Performance
 
-**Increment 1 is in validation for 0.17.1.** See the [timeline design](../features/delivery-timeline/design.md) and [coordinator instructions](../features/delivery-timeline/operations.md). Check the [release](https://github.com/jasontfox/floodlight/releases/tag/v0.17.1) for the final delivery record before starting increment 2. This CI release is excluded from the app comparison.
+**Increment 1 shipped in 0.17.1.** The [startup trials](../features/simulator-startup/results.md) for increment 2 retained Xcode-managed startup. Verify [0.17.2 delivery](https://github.com/jasontfox/floodlight/releases/tag/v0.17.2) before increment 3. Exclude CI rollouts from the app comparison.
 
 Reduce mean time from opening a feature PR to verified internal TestFlight availability from **31m 12s to under 24 minutes**. That saves more than seven minutes per release, about 23%. Reassess a 20-minute target after measuring the first three increments.
 
@@ -44,7 +44,7 @@ The [timeline tests](../../.github/tests/test_delivery_timeline.py) reconstruct 
 - Use the owner Mac for feature-specific scenarios, accessibility, live disposable fixtures and failure diagnosis. Pilot skipping a duplicate full local run when the hosted suite covers the same behavior and no additional local proof is required. Preserve unique local checks. Avoid competing simulator boots on a pressured Mac. Test local reuse only with verified fixture, Keychain and app-state isolation.
 - Compare at least three paired runs per candidate on equivalent inputs. Record elapsed and billed minutes, failures and cleanup. Keep changes that improve the time until **all** checks are ready. Revert candidates that introduce flakiness, state leakage or lost coverage.
 
-- [ ] Demonstrate unchanged hosted coverage and valid evidence, successful cold starts and clean repeat runs. Target a two-minute reduction in the mean passing workflow. Report the actual end-to-end saving after accounting for overlapping local work. Keep the current setup available as a fallback.
+- [x] Demonstrate unchanged hosted coverage and valid evidence, successful cold starts and clean repeat runs. Target a two-minute reduction in the mean passing workflow. Report the actual end-to-end saving after accounting for overlapping local work. Keep the current setup available as a fallback.
 
 ### 3. Recover from runner failures and cancel superseded work
 

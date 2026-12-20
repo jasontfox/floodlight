@@ -20,8 +20,12 @@ SUITE = re.compile(
 )
 
 
+def utc_timestamp(at):
+    return at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return utc_timestamp(datetime.now(timezone.utc))
 
 
 def emit(event, at):
@@ -61,6 +65,49 @@ def watch_boot(simulator_id):
         sleep(5)
 
 
+def install_interval(action_log):
+    intervals = []
+    pending = [action_log]
+    while pending:
+        section = pending.pop()
+        if not isinstance(section, dict):
+            continue
+        subsections = section.get("subsections")
+        if isinstance(subsections, list):
+            pending.extend(subsections)
+        if section.get("title") != "Installing built products":
+            continue
+        start = section.get("startTime")
+        duration = section.get("duration")
+        if type(start) not in (int, float) or type(duration) not in (int, float):
+            continue
+        if not start > 0 or not duration > 0:
+            continue
+        try:
+            intervals.append((
+                datetime.fromtimestamp(start, timezone.utc),
+                datetime.fromtimestamp(start + duration, timezone.utc),
+            ))
+        except (ValueError, OverflowError, OSError):
+            continue
+    # Repeated install phases can straddle test execution. Report a single interval.
+    return min(intervals, default=None)
+
+
+def record_install(bundle):
+    try:
+        action_log = json.loads(subprocess.check_output(
+            ["xcrun", "xcresulttool", "get", "log", "--path", bundle, "--type", "action"],
+            stderr=subprocess.DEVNULL, timeout=15,
+        ))
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        return
+    interval = install_interval(action_log)
+    if interval:
+        emit("install_started", utc_timestamp(interval[0]))
+        emit("install_finished", utc_timestamp(interval[1]))
+
+
 def observe():
     seen = set()
     last_build_marker = None
@@ -96,6 +143,8 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "observe":
         Thread(target=watch_boot, args=(sys.argv[2],), daemon=True).start()
         observe()
+    elif len(sys.argv) == 3 and sys.argv[1] == "install":
+        record_install(sys.argv[2])
     elif sys.argv[1:] == ["selection-start"]:
         emit("simulator_selection_started", utc_now())
     elif sys.argv[1:] == ["selection-finish"]:

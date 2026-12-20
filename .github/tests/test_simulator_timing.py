@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/simulator-timing.py"
@@ -78,6 +78,36 @@ class SimulatorTimingTests(unittest.TestCase):
         self.assertEqual(query.call_count, 2)
         self.assertEqual(MILESTONE.findall(output.call_args.args[1]), [b"simulator_ready"])
 
+    def test_install_uses_earliest_action_log_interval(self):
+        record = runpy.run_path(str(SCRIPT))["record_install"]
+        first = {"title": "Installing built products", "startTime": 1780000000.25, "duration": 1.5}
+        action = {"subsections": [
+            first | {"startTime": first["startTime"] + 60},
+            {"subsections": [
+                first | {"duration": "unavailable"},
+                first | {"title": "Installing private payload", "startTime": 100},
+                first,
+            ]},
+        ]}
+        with patch("subprocess.check_output", return_value=json.dumps(action)) as query, \
+                patch.dict(record.__globals__, {"emit": Mock()}) as scope:
+            record("test.xcresult")
+            self.assertEqual([call.args for call in scope["emit"].call_args_list], [
+                ("install_started", "2026-05-28T20:26:40.250Z"),
+                ("install_finished", "2026-05-28T20:26:41.750Z"),
+            ])
+        self.assertEqual(query.call_args.args[0],
+                         ["xcrun", "xcresulttool", "get", "log", "--path", "test.xcresult", "--type", "action"])
+
+    def test_install_ignores_missing_or_invalid_action_log(self):
+        record = runpy.run_path(str(SCRIPT))["record_install"]
+        with patch("subprocess.check_output", side_effect=[
+            FileNotFoundError(), subprocess.TimeoutExpired("xcresulttool", 15), b"malformed", b"{}",
+        ]), patch.dict(record.__globals__, {"emit": Mock()}) as scope:
+            for _ in range(4):
+                record("test.xcresult")
+            scope["emit"].assert_not_called()
+
     def test_test_step_preserves_xcodebuild_status(self):
         workflow = SCRIPT.parents[1] / "workflows/internal-testflight.yml"
         body = workflow.read_text().split("          set -o pipefail\n", 1)[1]
@@ -86,7 +116,10 @@ class SimulatorTimingTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "-ec", f"""set -o pipefail
                 xcodebuild() {{ printf '%s\n' 'xcodebuild output'; return {xcode_status}; }}
-                python3() {{ if [[ {observer_status} == 0 ]]; then cat; else return 1; fi; }}
+                python3() {{
+                    if [[ $3 == install ]]; then return 1; fi
+                    if [[ {observer_status} == 0 ]]; then cat; else return 1; fi
+                }}
                 {command}"""],
                 capture_output=True,
             )
