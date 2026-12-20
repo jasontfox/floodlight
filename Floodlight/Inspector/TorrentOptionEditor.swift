@@ -103,8 +103,6 @@ struct TorrentOptionEditor: View {
                             if ratioRule == nil { modeButtons }
                             if !unlimited {
                                 customInput
-                                    .padding(.horizontal, 12)
-                                    .background(palette.surface, in: .rect(cornerRadius: 12))
                                 validation
                             }
                             stagingHelp
@@ -181,13 +179,82 @@ struct TorrentOptionEditor: View {
         .accessibilityIdentifier(selectsUnlimited ? "inspector-option-unlimited" : "inspector-option-custom")
     }
 
+    @ViewBuilder
     private var customInput: some View {
+        if option.isCount {
+            countInput
+        } else if typeSize.isAccessibilitySize {
+            decimalInput
+        } else {
+            decimalInput
+                .padding(.horizontal, 12)
+                .background(palette.surface, in: .rect(cornerRadius: 12))
+        }
+    }
+
+    private var countInput: some View {
+        let field = TextField("Count", text: $text)
+            .keyboardType(.numberPad)
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .multilineTextAlignment(.center)
+            .foregroundStyle(palette.primaryText)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("inspector-option-input")
+
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 8) {
+                    field
+                    HStack {
+                        countButton(increment: false)
+                        Spacer()
+                        countButton(increment: true)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    countButton(increment: false)
+                    field
+                    countButton(increment: true)
+                }
+            }
+        }
+        .padding(8)
+        .background(palette.surface, in: .rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(palette.border)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func countButton(increment: Bool) -> some View {
+        let next = option.steppedCount(text, by: increment ? 1 : -1, locale: locale)
+        return Button {
+            if let next { text = next }
+        } label: {
+            Image(systemName: increment ? "plus" : "minus")
+                .font(.body.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .foregroundStyle(palette.accent)
+                .background(palette.selectedControl, in: .rect(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .opacity(next == nil ? 0.4 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(next == nil)
+        .accessibilityLabel(increment ? Text("Increase count") : Text("Decrease count"))
+        .accessibilityIdentifier(increment ? "inspector-option-increment" : "inspector-option-decrement")
+    }
+
+    private var decimalInput: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return layout {
-            TextField(option == .ratioRule ? "Target ratio" : option.isSpeed ? "Speed in KiB/s" : "Count", text: $text)
-                .keyboardType(option == .ratioRule || option.isSpeed ? .decimalPad : .numberPad)
+            TextField(option == .ratioRule ? "Target ratio" : "Speed in KiB/s", text: $text)
+                .keyboardType(.decimalPad)
                 .monospacedDigit()
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                 .frame(minHeight: 44)
@@ -201,7 +268,7 @@ struct TorrentOptionEditor: View {
     }
 
     private var validation: some View {
-        Text(option == .ratioRule ? String(localized: "Enter a ratio from 0 to 999999.") : option.rangeHint)
+        Text(option == .ratioRule ? String(localized: "Enter a ratio from 0 to 999999.") : option.rangeHint(locale: locale))
             .font(.footnote)
             .foregroundStyle(parsed == nil ? palette.destructive : palette.secondaryText)
             .accessibilityIdentifier("inspector-option-range")
