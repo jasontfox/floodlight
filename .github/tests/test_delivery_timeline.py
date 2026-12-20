@@ -202,6 +202,46 @@ class DeliveryTimelineTests(unittest.TestCase):
         data["release"]["dry_run_passed"] = at(20)
         self.assertEqual(self.report(data)["next_delivery_action"], "live")
 
+    def test_dispatch_waits_for_readiness_even_after_merge(self):
+        data = delivery_snapshot()
+        data["revisions"][-1]["local"] = []
+        data["release"]["dry_run_passed"] = at(20)
+        report = self.report(data)
+        self.assertIn("local_pending", report["blockers"])
+        self.assertIn("readiness_unverified", report["release_blockers"])
+        self.assertIsNone(report["next_delivery_action"])
+
+    def test_live_dispatch_does_not_require_a_build_number_or_repeat_while_pending(self):
+        data = delivery_snapshot()
+        release = data["release"]
+        del release["build"]
+        self.assertEqual(self.report(data)["next_delivery_action"], "dry_run")
+        release["dry_run_dispatched"] = at(20)
+        self.assertIsNone(self.report(data)["next_delivery_action"])
+        release["dry_run_passed"] = at(21)
+        self.assertEqual(self.report(data)["next_delivery_action"], "live")
+        release["live_dispatched"] = at(22)
+        report = self.report(data)
+        self.assertIn("live_readback_pending", report["release_blockers"])
+        self.assertIsNone(report["next_delivery_action"])
+        release["upload_accepted"] = at(23)
+        report = self.report(data)
+        self.assertIn("build_missing", report["release_blockers"])
+        self.assertIsNone(report["next_delivery_action"])
+
+    def test_job_queue_observations_are_retained_and_excluded_from_mac_time(self):
+        data = snapshot()
+        attempt = data["attempts"][-1]
+        attempt["jobs"] = [{"job": 24, "queued": at(7), "started": at(8), "finished": at(14)}]
+        attempt["mac_jobs"][0]["queued"] = at(6)
+        report = self.report(data)
+        self.assertEqual(report["attempts"][-1]["jobs"], attempt["jobs"])
+        self.assertEqual(report["attempts"][-1]["mac_jobs"], attempt["mac_jobs"])
+        self.assertEqual(report["recorded_wall_seconds"], 12 * 60)
+        self.assertEqual(report["mac_seconds"], (5 + 7 + 4) * 60)
+        attempt["jobs"][0]["queued"] = at(9)
+        self.assertEqual(self.execute(data).returncode, 2)
+
     def test_accepted_upload_uses_notes_only_until_first_complete_readback(self):
         data = delivery_snapshot()
         release = data["release"]
