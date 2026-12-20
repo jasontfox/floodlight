@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct TorrentInspectorView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .footnote) private var tabFontSize: CGFloat = 13
@@ -78,6 +80,10 @@ struct TorrentInspectorView: View {
         active && !transfers.isRunning && !transfers.requiresRemovalRefresh(for: model.hash)
     }
     private var readsActive: Bool { lifecycleAllowsReads && !draft.isSaving }
+    private var canSwipeBack: Bool {
+        active && !draft.isSaving && optionEditor == nil && !showsOriginalName
+            && moveTarget == nil && removalConfirmation == nil && !showsRatioConfirmation
+    }
 
     private var selectedSectionToRefresh: InspectorSection? {
         switch selectedCategory {
@@ -135,6 +141,9 @@ struct TorrentInspectorView: View {
                 optionActions
             }
         }
+        .gesture(InspectorEdgePan(layoutDirection: layoutDirection, isEnabled: canSwipeBack) {
+            if canSwipeBack { closeInspector() }
+        })
         .sheet(item: $optionEditor, onDismiss: showPendingRatioConfirmation) { editor in
             TorrentOptionEditor(editor: editor, locale: locale) { desired in
                 stageOption(desired, from: editor, showConfirmation: false)
@@ -387,12 +396,14 @@ struct TorrentInspectorView: View {
         .background(palette.surface)
     }
 
+    private func closeInspector() {
+        showsOriginalName = false
+        didClose()
+    }
+
     private var navigationControls: some View {
         HStack {
-            Button {
-                showsOriginalName = false
-                didClose()
-            } label: {
+            Button(action: closeInspector) {
                 Label("Torrents", systemImage: "chevron.backward")
                     .font(.subheadline.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading)
@@ -647,6 +658,58 @@ struct TorrentInspectorView: View {
                 commandInProgress: draft.isSaving || draft.isRefreshing,
                 showOriginalName: { if !draft.isSaving { showsOriginalName = true } }
             )
+        }
+    }
+}
+
+enum TorrentInspectorBackSwipe {
+    static func shouldClose(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
+        let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
+        return inward >= 64 && inward > abs(translation.height)
+    }
+}
+
+private struct InspectorEdgePan: UIGestureRecognizerRepresentable {
+    let layoutDirection: LayoutDirection
+    let isEnabled: Bool
+    let onClose: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.delegate = context.coordinator
+        recognizer.cancelsTouchesInView = false
+        updateUIGestureRecognizer(recognizer, context: context)
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        let edge: UIRectEdge = layoutDirection == .rightToLeft ? .right : .left
+        if recognizer.edges != edge { recognizer.edges = edge }
+        if recognizer.isEnabled != isEnabled { recognizer.isEnabled = isEnabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        guard recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: recognizer.view)
+        if TorrentInspectorBackSwipe.shouldClose(
+            translation: CGSize(width: translation.x, height: translation.y),
+            layoutDirection: layoutDirection
+        ) {
+            onClose()
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else { return false }
+            return otherGestureRecognizer === scrollView.panGestureRecognizer
         }
     }
 }
