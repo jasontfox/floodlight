@@ -1,5 +1,7 @@
 # Implementation plan
 
+Prerequisite verified. The [0.17.1 timeline](https://github.com/jasontfox/floodlight/releases/download/v0.17.1/floodlight-0.17.1-timeline.json) confirms internal group, notes and IN_BETA_TESTING for build 1074. Increment 1 is complete.
+
 After [design](design.md) and plan review, start three workers concurrently on feature/simulator-startup.
 
 1. Timing worker replaces the fragile single-error boot poll in .github/scripts/simulator-timing.py with a passive observer of boot progression on the selected device. Record start and ready separately where possible. Extract installation intervals from xcresult action log timestamps after tests. Emit only allowlisted observations. Extend the offline timeline schema, workflow and focused regression tests. Preserve xcodebuild status even on missing measurements.
