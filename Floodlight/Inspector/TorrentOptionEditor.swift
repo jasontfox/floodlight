@@ -1,0 +1,141 @@
+import SwiftUI
+
+extension TorrentOption {
+    func inspectorDisplay(_ raw: TorrentJSON?, locale: Locale) -> String {
+        guard let raw else { return InspectorFormat.unavailable }
+        let supported = value(from: raw)
+        if supported == .integer(-1) || supported == .integer(0) {
+            return String(localized: "Unlimited")
+        }
+        let number: String
+        if let supported {
+            number = display(supported, locale: locale)
+        } else if let reported = raw.inspectorNumber {
+            let magnitude = abs(reported)
+            number = (magnitude != 0 && magnitude < 0.000001) || magnitude >= 1e16
+                ? reported.formatted(.number.locale(locale).notation(.scientific))
+                : reported.formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(0...12)))
+        } else {
+            return InspectorFormat.unavailable
+        }
+        return isSpeed ? String(localized: "\(number) KiB/s") : number
+    }
+}
+
+struct TorrentOptionEditor: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var locale
+    @State private var unlimited: Bool
+    @State private var text: String
+    let editor: TorrentOptionDraft.Editor
+    let stage: (TorrentJSON) -> Void
+
+    private var option: TorrentOption { editor.option }
+    private var palette: BrandPalette { BrandPalette(scheme: scheme) }
+    private var parsed: TorrentJSON? {
+        unlimited ? .integer(editor.value == .integer(0) ? 0 : -1) : option.parse(text, locale: locale)
+    }
+
+    init(editor: TorrentOptionDraft.Editor, locale: Locale, stage: @escaping (TorrentJSON) -> Void) {
+        self.editor = editor
+        self.stage = stage
+        let unlimited = editor.value == .integer(-1) || editor.value == .integer(0)
+        _unlimited = State(initialValue: unlimited)
+        _text = State(initialValue: unlimited ? "" : editor.option.display(editor.value, locale: locale))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    Form {
+                        Section { modePicker.pickerStyle(.inline) }
+                        if !unlimited {
+                            Section {
+                                customInput
+                            } footer: {
+                                validation
+                            }
+                        }
+                        stagingHelp
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            modePicker.pickerStyle(.segmented)
+                            if !unlimited {
+                                customInput
+                                    .padding(.horizontal, 12)
+                                    .background(palette.surface, in: .rect(cornerRadius: 12))
+                                validation
+                            }
+                            stagingHelp
+                        }
+                        .padding(16)
+                    }
+                    .background(palette.background)
+                }
+            }
+            .navigationTitle(option.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .accessibilityIdentifier("inspector-option-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        guard let parsed else { return }
+                        stage(parsed)
+                        dismiss()
+                    }
+                    .disabled(parsed == nil)
+                    .accessibilityIdentifier("inspector-option-done")
+                }
+            }
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+
+    private var modePicker: some View {
+        Picker("Limit type", selection: $unlimited) {
+            Text("Unlimited").tag(true)
+            Text("Custom").tag(false)
+        }
+        .accessibilityIdentifier("inspector-option-mode")
+    }
+
+    private var customInput: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        return layout {
+            TextField(option.isSpeed ? "Speed in KiB/s" : "Count", text: $text)
+                .keyboardType(option.isSpeed ? .decimalPad : .numberPad)
+                .monospacedDigit()
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("inspector-option-input")
+            if option.isSpeed {
+                Text("KiB/s")
+                    .foregroundStyle(palette.secondaryText)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var validation: some View {
+        Text(option.rangeHint)
+            .font(.footnote)
+            .foregroundStyle(parsed == nil ? palette.destructive : palette.secondaryText)
+            .accessibilityIdentifier("inspector-option-range")
+    }
+
+    private var stagingHelp: some View {
+        Text("Done updates your draft. Save Changes applies it to this torrent.")
+            .font(.footnote)
+            .foregroundStyle(palette.secondaryText)
+    }
+}

@@ -4,6 +4,7 @@ struct AppShell: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab: Screen = .torrents
     @State private var selectedTorrent: InspectorSelection?
+    @State private var pendingDeparture: InspectorDeparture?
     @State private var queue: TorrentQueueModel
     @State private var transfers: TorrentTransferActions
     @Binding var appearance: Appearance
@@ -46,11 +47,17 @@ struct AppShell: View {
         case settings
     }
 
+    private enum InspectorDeparture {
+        case back
+        case tab(Screen)
+    }
+
     private struct InspectorSelection: Hashable {
         let row: TorrentStatus
         let endpoint: URL
         let profileRevision: Int
         let transferObservation: TorrentTransferActions.TransferObservation?
+        let draft: TorrentOptionDraft
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.row.id == rhs.row.id && lhs.endpoint == rhs.endpoint && lhs.profileRevision == rhs.profileRevision
@@ -68,7 +75,10 @@ struct AppShell: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { destination in
+            guard destination != tab else { return }
+            depart(.tab(destination))
+        })) {
             Tab("Torrents", systemImage: "list.bullet", value: .torrents) {
                 frame {
                     NavigationStack {
@@ -77,7 +87,7 @@ struct AppShell: View {
                             model: queue,
                             transfers: transfers,
                             isVisible: tab == .torrents && selectedTorrent == nil,
-                            openServer: { tab = .server },
+                            openServer: { depart(.tab(.server)) },
                             openTorrent: inspect
                         )
                         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -89,9 +99,11 @@ struct AppShell: View {
                                 profileRevision: selection.profileRevision,
                                 transfers: transfers,
                                 initialTransferObservation: selection.transferObservation,
+                                draft: selection.draft,
                                 isVisible: tab == .torrents,
-                                didClose: { selectedTorrent = nil }
+                                didClose: { depart(.back) }
                             )
+                            .navigationBarBackButtonHidden(true)
                             .toolbarVisibility(.hidden, for: .navigationBar)
                         }
                     }
@@ -112,18 +124,57 @@ struct AppShell: View {
             }
         }
         .tint(palette.accent)
+        .alert("Discard unsaved limit changes?", isPresented: Binding(
+            get: { pendingDeparture != nil },
+            set: { if !$0 { pendingDeparture = nil } }
+        ), presenting: pendingDeparture) { departure in
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard Changes", role: .destructive) {
+                guard selectedTorrent?.draft.isSaving != true else { return }
+                selectedTorrent?.draft.discard()
+                completeDeparture(departure)
+            }
+        } message: { _ in
+            Text("Your staged limit changes will be discarded.")
+        }
         .onChange(of: transfers.removalObservation) { _, observation in
             guard let observation, let selection = selectedTorrent,
                   selection.row.id == observation.id,
                   selection.endpoint == observation.scope.endpoint,
                   selection.profileRevision == observation.scope.profileRevision,
                   transfers.matchesCurrentScope(observation.scope) else { return }
+            if selection.draft.hasEdits || selection.draft.isSaving || selection.draft.requiresRefresh { return }
+            selection.draft.invalidate()
             selectedTorrent = nil
         }
         .onChange(of: connection.profileRevision) { _, revision in
             queue.setEndpoint(connection.savedEndpoint, profileRevision: revision)
             transfers.connectionDidChange()
+            pendingDeparture = nil
+            selectedTorrent?.draft.invalidate()
             selectedTorrent = nil
+        }
+    }
+
+    private func depart(_ departure: InspectorDeparture) {
+        if let draft = selectedTorrent?.draft {
+            guard !draft.isSaving else { return }
+            if draft.hasEdits {
+                pendingDeparture = departure
+                return
+            }
+        }
+        completeDeparture(departure)
+    }
+
+    private func completeDeparture(_ departure: InspectorDeparture) {
+        pendingDeparture = nil
+        switch departure {
+        case .back:
+            selectedTorrent?.draft.invalidate()
+            selectedTorrent = nil
+        case .tab(let destination):
+            tab = destination
         }
     }
 
@@ -133,7 +184,8 @@ struct AppShell: View {
             row: torrent,
             endpoint: endpoint.baseURL,
             profileRevision: connection.profileRevision,
-            transferObservation: transfers.observation(for: torrent.id)
+            transferObservation: transfers.observation(for: torrent.id),
+            draft: TorrentOptionDraft(endpoint: endpoint.baseURL, profileRevision: connection.profileRevision, hash: torrent.id)
         )
     }
 

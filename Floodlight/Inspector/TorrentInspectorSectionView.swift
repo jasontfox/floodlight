@@ -16,6 +16,7 @@ struct TorrentInspectorMoreView: View {
     let presentation: InspectorPresentation
 
     let storageControls: TorrentStorageControls
+    let commandInProgress: Bool
     let showOriginalName: () -> Void
 
     private let sections: [InspectorSection] = [.metadata, .storage, .trackers, .pieces, .additional]
@@ -58,7 +59,7 @@ struct TorrentInspectorMoreView: View {
 
                     if expanded {
                         if section == .storage {
-                            storageControls
+                            storageControls.disabled(commandInProgress)
                         }
                         if section == .metadata {
                             Button(action: showOriginalName) {
@@ -70,11 +71,13 @@ struct TorrentInspectorMoreView: View {
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(palette.accent)
+                            .disabled(commandInProgress)
                             .accessibilityIdentifier("inspector-original-name")
                         }
                         TorrentInspectorSectionView(
                             model: model, presentation: presentation, section: section
                         )
+                        .disabled(commandInProgress)
                     }
                 }
             }
@@ -84,10 +87,15 @@ struct TorrentInspectorMoreView: View {
 
 struct TorrentInspectorSectionView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let model: TorrentInspectorModel
     let presentation: InspectorPresentation
     let section: InspectorSection
+    var draft: TorrentOptionDraft?
+    var canEditOptions = false
+    var editOption: (TorrentOptionDraft.Editor) -> Void = { _ in }
 
     private var palette: BrandPalette { BrandPalette(scheme: scheme) }
 
@@ -206,6 +214,9 @@ struct TorrentInspectorSectionView: View {
     private var optionGroups: some View {
         let groups = TorrentInspectorContent.optionGroups
         return VStack(alignment: .leading, spacing: 16) {
+            if let reason = draft?.capabilityMessage {
+                notice(reason, id: "inspector-options-unsupported")
+            }
             ForEach(groups.indices, id: \.self) { index in
                 let group = groups[index]
                 VStack(alignment: .leading, spacing: 6) {
@@ -214,11 +225,118 @@ struct TorrentInspectorSectionView: View {
                         .foregroundStyle(palette.secondaryText)
                         .padding(.horizontal, 12)
                         .accessibilityAddTraits(.isHeader)
-                    InspectorFieldsView(fields: model.rows(group.fields))
-                        .textSelection(.enabled)
+                    if let draft, group.fields.allSatisfy({ TorrentOption(rawValue: $0.key) != nil }) {
+                        limitRows(group.fields, draft: draft)
+                    } else {
+                        InspectorFieldsView(fields: model.rows(group.fields))
+                            .textSelection(.enabled)
+                    }
                 }
             }
         }
+    }
+
+    private func limitRows(_ fields: [InspectorScalar], draft: TorrentOptionDraft) -> some View {
+        VStack(spacing: 0) {
+            ForEach(fields.compactMap { TorrentOption(rawValue: $0.key) }, id: \.self) { option in
+                if option.rawValue != fields.first?.key { Divider() }
+                let confirmed = model.confirmedValue(for: option)
+                let staged = draft.edits[option]?.desired
+                let value = option.inspectorDisplay(staged ?? confirmed, locale: locale)
+                let editor = confirmed.flatMap { draft.beginEdit(option, confirmed: $0) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if canEditOptions, let editor {
+                        Button {
+                            editOption(editor)
+                        } label: {
+                            limitLabel(option, value: value, staged: staged != nil, editable: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("inspector-field-\(option.rawValue)")
+                    } else {
+                        limitLabel(option, value: value, staged: staged != nil, editable: false)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("inspector-field-\(option.rawValue)")
+                    }
+                    if let server = draft.conflicts[option] {
+                        conflict(option, server: server, draft: draft)
+                    } else if let confirmed, confirmed.inspectorNumber != nil, option.value(from: confirmed) == nil {
+                        Text("Unsupported for editing")
+                            .font(.footnote)
+                            .foregroundStyle(palette.secondaryText)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
+                }
+            }
+        }
+        .background(palette.surface, in: .rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(palette.border)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func limitLabel(_ option: TorrentOption, value: String, staged: Bool, editable: Bool) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Text(option.title)
+                .foregroundStyle(palette.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+                    Text(value)
+                        .monospacedDigit()
+                        .fontWeight(editable ? .semibold : .regular)
+                        .foregroundStyle(editable ? palette.accent : palette.primaryText)
+                        .accessibilityLabel(value.replacingOccurrences(of: "KiB/s", with: String(localized: "kibibytes per second")))
+                    if staged {
+                        Text("Unsaved")
+                            .font(.footnote)
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+                if editable {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func conflict(_ option: TorrentOption, server: TorrentJSON, draft: TorrentOptionDraft) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let serverValue = option.inspectorDisplay(server, locale: locale)
+            Text("Deluge value: \(serverValue)")
+                .font(.footnote)
+                .foregroundStyle(palette.secondaryText)
+                .accessibilityLabel(Text("Deluge value: \(serverValue.replacingOccurrences(of: "KiB/s", with: String(localized: "kibibytes per second")))"))
+            InspectorActionPair(stack: typeSize.isAccessibilitySize) {
+                action("Keep Edit", id: "inspector-option-keep-\(option.rawValue)") {
+                    draft.keepEdit(option)
+                }
+                action("Use Server Value", id: "inspector-option-server-\(option.rawValue)") {
+                    draft.useServerValue(option)
+                }
+            }
+            .disabled(!canEditOptions)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("inspector-option-conflict-\(option.rawValue)")
     }
 
     private var trackerList: some View {
