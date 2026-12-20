@@ -1,6 +1,6 @@
 import Foundation
 
-enum TorrentOption: String, Sendable {
+enum TorrentOption: String, CaseIterable, Sendable {
     case downloadSpeed = "max_download_speed"
     case uploadSpeed = "max_upload_speed"
     case connections = "max_connections"
@@ -8,6 +8,8 @@ enum TorrentOption: String, Sendable {
     case sequentialDownload = "sequential_download"
     case prioritizeFirstLast = "prioritize_first_last_pieces"
     case autoManaged = "auto_managed"
+    case superSeeding = "super_seeding"
+    case ratioRule = "stop_at_ratio"
 
     static let pieceCountKey = "num_pieces"
 
@@ -18,9 +20,16 @@ enum TorrentOption: String, Sendable {
 
     var isSwitch: Bool {
         switch self {
-        case .sequentialDownload, .prioritizeFirstLast, .autoManaged: true
-        case .downloadSpeed, .uploadSpeed, .connections, .uploadSlots: false
+        case .sequentialDownload, .prioritizeFirstLast, .autoManaged, .superSeeding: true
+        case .downloadSpeed, .uploadSpeed, .connections, .uploadSlots, .ratioRule: false
         }
+    }
+
+    var statusKeys: [String] { self == .ratioRule ? TorrentRatioRule.keys : [rawValue] }
+
+    func reported(in values: [String: TorrentJSON]) -> TorrentJSON? {
+        if self == .ratioRule { return TorrentRatioRule(values: values)?.value }
+        return values[rawValue].flatMap { value(from: $0) }
     }
 
     func dependencySatisfied(in values: [String: TorrentJSON]) -> Bool {
@@ -38,11 +47,13 @@ enum TorrentOption: String, Sendable {
         case .sequentialDownload: String(localized: "Sequential download")
         case .prioritizeFirstLast: String(localized: "Prioritize first and last pieces")
         case .autoManaged: String(localized: "Auto-managed")
+        case .superSeeding: String(localized: "Super seeding")
+        case .ratioRule: String(localized: "Stop at ratio")
         }
     }
 
     var rangeHint: String {
-        guard !isSwitch else { return "" }
+        guard !isSwitch, self != .ratioRule else { return "" }
         let locale = Locale.current
         if isSpeed {
             let minimum = display(.number(Double(Self.speedRange.lowerBound)), locale: locale)
@@ -55,6 +66,7 @@ enum TorrentOption: String, Sendable {
     }
 
     func value(from reported: TorrentJSON) -> TorrentJSON? {
+        if self == .ratioRule { return TorrentRatioRule(value: reported)?.value }
         if isSwitch {
             guard case .bool = reported else { return nil }
             return reported
@@ -77,9 +89,19 @@ enum TorrentOption: String, Sendable {
     }
 
     func parse(_ text: String, locale: Locale) -> TorrentJSON? {
-        guard !isSwitch else { return nil }
-        let separator = locale.decimalSeparator ?? "."
-        let parts = isSpeed ? text.components(separatedBy: separator) : [text]
+        guard !isSwitch, self != .ratioRule else { return nil }
+        let separator = isSpeed ? locale.decimalSeparator ?? "." : nil
+        guard let decimal = Self.decimalDigits(in: text, separator: separator) else { return nil }
+        if isSpeed {
+            guard Self.isWithinSpeedBounds(decimal), let value = Float(decimal) else { return nil }
+            return normalizedSpeed(value)
+        }
+        guard let value = Int64(decimal), countRange.contains(value) else { return nil }
+        return .integer(value)
+    }
+
+    static func decimalDigits(in text: String, separator: String?) -> String? {
+        let parts = separator.map { text.components(separatedBy: $0) } ?? [text]
         guard parts.count <= 2 else { return nil }
         var decimal = ""
         var hasDigit = false
@@ -94,13 +116,7 @@ enum TorrentOption: String, Sendable {
                 hasDigit = true
             }
         }
-        guard hasDigit else { return nil }
-        if isSpeed {
-            guard Self.isWithinSpeedBounds(decimal), let value = Float(decimal) else { return nil }
-            return normalizedSpeed(value)
-        }
-        guard let value = Int64(decimal), countRange.contains(value) else { return nil }
-        return .integer(value)
+        return hasDigit ? decimal : nil
     }
 
     func display(_ value: TorrentJSON, locale: Locale) -> String {
@@ -163,4 +179,5 @@ enum TorrentOptionResult: Equatable, Sendable {
     case unavailable(String)
     case uncertain(String)
     case removed
+    case removedAfterSubmission
 }
