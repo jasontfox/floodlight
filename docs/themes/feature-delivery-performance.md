@@ -1,6 +1,6 @@
 # Feature Delivery Performance
 
-**Planned. All three increments await a separate execution request.**
+**Increment 1 is in validation for 0.17.1.** See the [timeline design](../features/delivery-timeline/design.md) and [coordinator instructions](../features/delivery-timeline/operations.md). Check the [release](https://github.com/jasontfox/floodlight/releases/tag/v0.17.1) for the final delivery record before starting increment 2. This CI release is excluded from the app comparison.
 
 Reduce mean time from opening a feature PR to verified internal TestFlight availability from **31m 12s to under 24 minutes**. That saves more than seven minutes per release, about 23%. Reassess a 20-minute target after measuring the first three increments.
 
