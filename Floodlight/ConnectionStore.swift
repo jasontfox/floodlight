@@ -66,6 +66,7 @@ final class ConnectionStore {
     private var needsKeychainRead = true
     private var pendingConfirmation: (confirmation: Confirmation, draft: ServerDraft)?
     private let profileStorage: ProfileStorage
+    private let inspectionClientFactory: (SavedConnection) -> DelugeClient
 
     let friendlyTitles: TorrentTitleStore
 
@@ -85,10 +86,14 @@ final class ConnectionStore {
 
     init(
         friendlyTitles: TorrentTitleStore = TorrentTitleStore(),
-        profileStorage: ProfileStorage = .keychain
+        profileStorage: ProfileStorage = .keychain,
+        inspectionClientFactory: @escaping (SavedConnection) -> DelugeClient = {
+            DelugeClient(endpoint: $0.endpoint, approvedFingerprint: $0.fingerprint)
+        }
     ) {
         self.friendlyTitles = friendlyTitles
         self.profileStorage = profileStorage
+        self.inspectionClientFactory = inspectionClientFactory
         retrySavedConnection()
     }
 
@@ -289,6 +294,16 @@ final class ConnectionStore {
         }
     }
 
+    func submitOptions(
+        _ edits: [TorrentOption: TorrentOptionEdit], id: String, endpoint: URL, profileRevision: Int
+    ) async throws -> TorrentOptionResult {
+        try await submitTorrentCommand(
+            id: id, endpoint: endpoint, profileRevision: profileRevision, unsent: TorrentOptionResult.unsent
+        ) { client, checkScope in
+            try await client.submitOptions(edits, id: id, checkScope: checkScope)
+        }
+    }
+
     func submitAdd(
         _ source: TorrentAddSource, downloadLocation: String?, endpoint: URL, profileRevision: Int
     ) async throws -> TorrentAddOutcome {
@@ -395,7 +410,7 @@ final class ConnectionStore {
 
     private func clientForInspection(_ saved: SavedConnection) async throws -> DelugeClient {
         if let client { return client }
-        let reopened = DelugeClient(endpoint: saved.endpoint, approvedFingerprint: saved.fingerprint)
+        let reopened = inspectionClientFactory(saved)
         do {
             try await reopened.connectForInspection(password: saved.password)
             try Task.checkCancellation()
