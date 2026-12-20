@@ -1,11 +1,14 @@
 import copy
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
 
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location(
-    "cancel_obsolete_simulator", Path(__file__).resolve().parents[1] / "scripts/cancel-obsolete-simulator.py",
+    "cancel_obsolete_simulator", SCRIPTS / "cancel-obsolete-simulator.py",
 )
 cancel = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cancel)
