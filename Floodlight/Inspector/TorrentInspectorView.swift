@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 struct TorrentInspectorView: View {
     @Environment(\.colorScheme) private var scheme
@@ -17,6 +16,7 @@ struct TorrentInspectorView: View {
     @State private var showsOriginalName = false
     @State private var moveTarget: TorrentStorageControls.MoveTarget?
     @State private var removalConfirmation: TorrentRemovalControl.Confirmation?
+    @State private var inspectorWidth: CGFloat = 0
     @State private var sectionPosition = ScrollPosition(idType: Category.self)
 
     let connection: ConnectionStore
@@ -141,9 +141,9 @@ struct TorrentInspectorView: View {
                 optionActions
             }
         }
-        .gesture(InspectorEdgePan(layoutDirection: layoutDirection, isEnabled: canSwipeBack) {
-            if canSwipeBack { closeInspector() }
-        })
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { inspectorWidth = $0 }
+        .simultaneousGesture(backSwipe, isEnabled: canSwipeBack)
         .sheet(item: $optionEditor, onDismiss: showPendingRatioConfirmation) { editor in
             TorrentOptionEditor(editor: editor, locale: locale) { desired in
                 stageOption(desired, from: editor, showConfirmation: false)
@@ -394,6 +394,20 @@ struct TorrentInspectorView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surface)
+    }
+
+    private var backSwipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onEnded { value in
+                let startX = value.startLocation.x
+                let distanceFromLeading = layoutDirection == .rightToLeft ? inspectorWidth - startX : startX
+                guard canSwipeBack, inspectorWidth > 0, (0...24).contains(distanceFromLeading),
+                      TorrentInspectorBackSwipe.shouldClose(
+                        translation: value.translation,
+                        layoutDirection: layoutDirection
+                      ) else { return }
+                closeInspector()
+            }
     }
 
     private func closeInspector() {
@@ -666,51 +680,6 @@ enum TorrentInspectorBackSwipe {
     static func shouldClose(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
         let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
         return inward >= 64 && inward > abs(translation.height)
-    }
-}
-
-private struct InspectorEdgePan: UIGestureRecognizerRepresentable {
-    let layoutDirection: LayoutDirection
-    let isEnabled: Bool
-    let onClose: () -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let recognizer = UIScreenEdgePanGestureRecognizer()
-        recognizer.delegate = context.coordinator
-        recognizer.cancelsTouchesInView = false
-        updateUIGestureRecognizer(recognizer, context: context)
-        return recognizer
-    }
-
-    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
-        let edge: UIRectEdge = layoutDirection == .rightToLeft ? .right : .left
-        if recognizer.edges != edge { recognizer.edges = edge }
-        if recognizer.isEnabled != isEnabled { recognizer.isEnabled = isEnabled }
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
-        guard recognizer.state == .ended else { return }
-        let translation = recognizer.translation(in: recognizer.view)
-        if TorrentInspectorBackSwipe.shouldClose(
-            translation: CGSize(width: translation.x, height: translation.y),
-            layoutDirection: layoutDirection
-        ) {
-            onClose()
-        }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator()
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            guard let scrollView = otherGestureRecognizer.view as? UIScrollView else { return false }
-            return otherGestureRecognizer === scrollView.panGestureRecognizer
-        }
     }
 }
 
