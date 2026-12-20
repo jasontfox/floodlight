@@ -6,7 +6,8 @@ import os
 import re
 import subprocess
 import sys
-from threading import Event, Thread
+from threading import Thread
+from time import sleep
 
 
 RUNNER = re.compile(
@@ -43,52 +44,25 @@ def emit(event, at):
             pass
 
 
-def selected_state(simulator_id):
-    try:
-        inventory = json.loads(subprocess.check_output(
-            ["xcrun", "simctl", "list", "devices", "--json"],
-            stderr=subprocess.DEVNULL, timeout=3,
-        ))
-        return next((device["state"]
-                     for devices in inventory["devices"].values()
-                     for device in devices if device["udid"] == simulator_id), None)
-    except (OSError, ValueError, AttributeError, KeyError, TypeError, subprocess.SubprocessError):
-        return None
-
-
-def watch_boot(simulator_id, stop):
-    if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", simulator_id):
+def watch_boot(simulator_id):
+    if not re.fullmatch(r"[a-fA-F0-9-]{36}", simulator_id):
         return
-    status = None
-    started = False
-    try:
-        while not stop.is_set():
-            if status is None:
-                # Without -b this waits for boot completion without requesting boot.
-                status = subprocess.Popen(
-                    ["xcrun", "simctl", "bootstatus", simulator_id],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            if not started and selected_state(simulator_id) == "Booting":
-                emit("simulator_boot_started", utc_now())
-                started = True
-            result = status.poll()
-            if result == 0:
-                emit("simulator_ready", utc_now())
-                return
-            if result is not None:
-                status = None
-            stop.wait(1)
-    except OSError:
-        return
-    finally:
-        if status is not None and status.poll() is None:
-            status.terminate()
-            try:
-                status.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                status.kill()
-                status.wait()
+    while True:
+        try:
+            inventory = json.loads(subprocess.check_output(
+                ["xcrun", "simctl", "list", "devices", "--json"],
+                stderr=subprocess.DEVNULL, timeout=5,
+            ))
+            booted = any(
+                device["udid"] == simulator_id and device["state"] == "Booted"
+                for devices in inventory["devices"].values() for device in devices
+            )
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return
+        if booted:
+            emit("simulator_ready", utc_now())
+            return
+        sleep(5)
 
 
 def install_interval(action_log):
@@ -167,14 +141,8 @@ def observe():
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "observe":
-        stop = Event()
-        observer = Thread(target=watch_boot, args=(sys.argv[2], stop))
-        observer.start()
-        try:
-            observe()
-        finally:
-            stop.set()
-            observer.join()
+        Thread(target=watch_boot, args=(sys.argv[2],), daemon=True).start()
+        observe()
     elif len(sys.argv) == 3 and sys.argv[1] == "install":
         record_install(sys.argv[2])
     elif sys.argv[1:] == ["selection-start"]:

@@ -69,39 +69,14 @@ class SimulatorTimingTests(unittest.TestCase):
                 {"udid": simulator_id, "state": state},
             ]}}).encode()
 
-        stop = Mock()
-        stop.is_set.return_value = False
-        failed = Mock()
-        failed.poll.return_value = 1
-        status = Mock()
-        status.poll.side_effect = [None, 0, 0]
         with patch("subprocess.check_output", side_effect=[
-            subprocess.TimeoutExpired("simctl", 3), inventory("Booting"), inventory("Booted"),
-        ]), patch("subprocess.Popen", side_effect=[failed, status]) as command, \
+            inventory("Shutdown"), inventory("Booted"),
+        ]) as query, patch.dict(boot.__globals__, {"sleep": lambda _: None}), \
                 patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "/"}), \
                 patch("os.write") as output:
-            boot(simulator_id, stop)
-        self.assertEqual(command.call_count, 2)
-        self.assertEqual(command.call_args.args[0], ["xcrun", "simctl", "bootstatus", simulator_id])
-        self.assertEqual(
-            [event for call in output.call_args_list for event in MILESTONE.findall(call.args[1])],
-            [b"simulator_boot_started", b"simulator_ready"],
-        )
-
-    def test_boot_observer_reaps_unfinished_status_process(self):
-        boot = runpy.run_path(str(SCRIPT))["watch_boot"]
-        stop = Mock()
-        stop.is_set.side_effect = [False, True]
-        status = Mock()
-        status.poll.return_value = None
-        status.wait.side_effect = [subprocess.TimeoutExpired("simctl", 1), -9]
-        with patch("subprocess.Popen", return_value=status), \
-                patch("subprocess.check_output", return_value=b"{}"), patch("os.write") as output:
-            boot("12AB3456-1234-1234-1234-123456789012", stop)
-        status.terminate.assert_called_once()
-        status.kill.assert_called_once()
-        self.assertEqual(status.wait.call_count, 2)
-        output.assert_not_called()
+            boot(simulator_id)
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual(MILESTONE.findall(output.call_args.args[1]), [b"simulator_ready"])
 
     def test_install_uses_earliest_action_log_interval(self):
         record = runpy.run_path(str(SCRIPT))["record_install"]
